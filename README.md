@@ -1,0 +1,42 @@
+# Spanreed
+
+A WoW Forever addon plus a WinUI 3 desktop client that syncs what you did in game, the same way
+Wowhead, Raider.IO and WeakAuras Companion do it: the addon writes SavedVariables, the client reads
+them the moment WoW saves, and writes a small generated addon back to acknowledge what it kept.
+
+```
+WoW Forever ──(/reload, logout)──▶ WTF\Account\NAME\SavedVariables\Spanreed.lua
+                                         │  FileSystemWatcher, 350 ms debounce
+                                         ▼
+                               Spanreed.exe ──▶ %LOCALAPPDATA%\Spanreed\journal\events-YYYY-MM-DD.jsonl
+                                         │      (optional) POST application/x-ndjson to your endpoint
+                                         ▼
+          Interface\AddOns\Spanreed_Link\Link.lua  (ack: highest event kept) ──▶ addon prunes at next load
+```
+
+## Pieces
+
+| Path | What it is |
+| --- | --- |
+| `addon/Spanreed` | The addon. Records login, logout, gold changes, zone, level, quests, own loot and deaths into `SpanreedDB`. `/spanreed sync` reloads the UI so the client gets the events now. |
+| `src/Spanreed.Core` | No UI, AOT-compatible. Finds installs through Battle.net's `product.db` (WowUp's method) with the registry as fallback, parses SavedVariables from UTF-8 spans, journals EDDN-style envelopes, writes `Spanreed_Link`. |
+| `src/Spanreed.App` | WinUI 3 (Windows App SDK 2.7.0), unpackaged, self-contained. Status, live feed, one-click addon install. |
+| `tests/Spanreed.Tests` | Plain harness: `dotnet run --project tests/Spanreed.Tests`. |
+| `tests/addon/addon_test.lua` | Runs the addon under Lua 5.1 with a stubbed WoW API and writes the SavedVariables fixture the C# tests parse. |
+
+## Rules the design follows
+
+- Addons can't reach the network, and WoW writes SavedVariables only at /reload, logout or disconnect.
+- The ack lives in a separate generated addon, never in `Spanreed.lua`, because WoW overwrites that file at logout.
+- With an endpoint set, the ack is what the server accepted, so nothing is deleted before delivery.
+- TOCs get the install's own interface number from `product.db` (WoW Forever 1.60.1 is 16001).
+- A brand-new addon folder needs a full game restart; after that, `/reload` is enough.
+
+## Build
+
+```powershell
+.\build.ps1            # tests, then publish to artifacts\Spanreed
+artifacts\Spanreed\Spanreed.exe
+```
+
+Set `SPANREED_HOME` to keep state and the journal somewhere other than `%LOCALAPPDATA%\Spanreed`.

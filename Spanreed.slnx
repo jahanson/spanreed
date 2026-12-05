@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Spanreed.Core/Spanreed.Core.csproj" />
+    <Project Path="src/Spanreed.App/Spanreed.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Spanreed.Tests/Spanreed.Tests.csproj" />
+  </Folder>
+</Solution>

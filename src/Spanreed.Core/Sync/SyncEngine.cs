@@ -1,0 +1,246 @@
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Net.Http.Headers;
+using Spanreed.Core.Wow;
+
+namespace Spanreed.Core.Sync;
+
+public sealed record IngestResult(
+    WowInstall Install,
+    string Account,
+    string Source,
+    IReadOnlyList<SpanreedEvent> NewEvents,
+    int WaitingInFile,
+    long Ack,
+    string? UploadError);
+
+/// <summary>
+/// Watches every install's WTF\Account\*\SavedVariables\Spanreed.lua. WoW rewrites that file at
+/// /reload, logout and disconnect; each rewrite is read, new events go to the journal (and the
+/// endpoint, if set), and Spanreed_Link is rewritten with the acknowledged sequence number.
+/// </summary>
+public sealed class SyncEngine : IDisposable
+{
+    public const string FileName = "Spanreed.lua";
+    private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(350);
+
+    private readonly SpanreedPaths _paths;
+    private readonly Journal _journal;
+    private readonly HttpClient _http;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<FileSystemWatcher> _watchers = [];
+    private SpanreedState _state;
+
+    public SyncEngine(SpanreedPaths paths, HttpClient? http = null)
+    {
+        _paths = paths;
+        _journal = new Journal(paths.JournalDir);
+        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        _state = paths.LoadState();
+        Settings = paths.LoadSettings();
+    }
+
+    public SpanreedSettings Settings { get; }
+    public Journal Journal => _journal;
+    public IReadOnlyList<WowInstall> Installs { get; private set; } = [];
+
+    public event Action<IngestResult>? Ingested;
+    public event Action<string>? Problem;
+
+    public IReadOnlyList<WowInstall> Discover()
+    {
+        var all = InstallLocator.Discover(Settings.ExtraRoots);
+        Installs = Settings.ForeverOnly && all.Any(i => i.IsForever) ? [.. all.Where(i => i.IsForever)] : all;
+        return Installs;
+    }
+
+    /// <summary>Starts watching and ingests whatever is already on disk.</summary>
+    public async Task StartAsync(CancellationToken ct = default)
+    {
+        StopWatching();
+        foreach (var install in Installs)
+        {
+            var dir = Directory.Exists(install.AccountsPath) ? install.AccountsPath : install.FlavorPath;
+            if (!Directory.Exists(dir)) continue;
+            var watcher = new FileSystemWatcher(dir, FileName)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.CreationTime,
+                InternalBufferSize = 64 * 1024,
+            };
+            var captured = install;
+            watcher.Changed += (_, e) => Schedule(captured, e.FullPath);
+            watcher.Created += (_, e) => Schedule(captured, e.FullPath);
+            watcher.Renamed += (_, e) => Schedule(captured, e.FullPath);
+            watcher.Error += (_, e) => Problem?.Invoke($"File watcher error: {e.GetException().Message}");
+            watcher.EnableRaisingEvents = true;
+            _watchers.Add(watcher);
+        }
+        await RescanAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task RescanAsync(CancellationToken ct = default)
+    {
+        foreach (var install in Installs)
+        {
+            foreach (var file in AccountFiles(install))
+                await IngestFileAsync(install, file, ct).ConfigureAwait(false);
+        }
+    }
+
+    public static IEnumerable<string> AccountFiles(WowInstall install)
+    {
+        if (!Directory.Exists(install.AccountsPath)) yield break;
+        foreach (var account in Directory.EnumerateDirectories(install.AccountsPath))
+        {
+            var file = Path.Combine(account, "SavedVariables", FileName);
+            if (File.Exists(file)) yield return file;
+        }
+    }
+
+    private void Schedule(WowInstall install, string path)
+    {
+        if (!IsAccountWideFile(path)) return;
+        var cts = new CancellationTokenSource();
+        var previous = _pending.AddOrUpdate(path, cts, (_, _) => cts);
+        if (!ReferenceEquals(previous, cts)) { previous.Cancel(); previous.Dispose(); }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(Debounce, cts.Token).ConfigureAwait(false);
+                await IngestFileAsync(install, path, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Problem?.Invoke($"Sync failed for {path}: {e.Message}"); }
+        });
+    }
+
+    /// <summary>True for WTF\Account\NAME\SavedVariables\Spanreed.lua, not the per-character copies.</summary>
+    public static bool IsAccountWideFile(string path)
+    {
+        if (!string.Equals(Path.GetFileName(path), FileName, StringComparison.OrdinalIgnoreCase)) return false;
+        var savedVariables = Path.GetDirectoryName(path);
+        var account = Path.GetDirectoryName(savedVariables);
+        var accountRoot = Path.GetDirectoryName(account);
+        return string.Equals(Path.GetFileName(savedVariables), "SavedVariables", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(accountRoot), "Account", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<IngestResult?> IngestFileAsync(WowInstall install, string path, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var bytes = await ReadSharedAsync(path, ct).ConfigureAwait(false);
+            if (bytes is null) return null;
+            var account = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) ?? "";
+            AddonFile? file;
+            try { file = EventReader.Read(bytes, account, install.Flavor, install.Version); }
+            catch (FormatException e) { Problem?.Invoke($"{account}: {e.Message}"); return null; }
+            if (file is null) return null;
+
+            long journaled = _state.Journaled.GetValueOrDefault(file.Source);
+            var fresh = file.Events.Where(e => e.Seq > journaled).ToList();
+            _journal.Append(fresh);
+            if (fresh.Count > 0) _state.Journaled[file.Source] = fresh[^1].Seq;
+            _state.SourceInstall[file.Source] = install.FlavorPath;
+
+            string? uploadError = null;
+            if (!string.IsNullOrWhiteSpace(Settings.Endpoint))
+                uploadError = await UploadAsync(file, ct).ConfigureAwait(false);
+
+            _paths.SaveState(_state);
+            var acks = AcksFor(install);
+            if (Directory.Exists(Path.Combine(install.AddOnsPath, AddonFiles.AddonName)))
+                AddonFiles.WriteLink(install, acks, DateTimeOffset.UtcNow);
+
+            var result = new IngestResult(install, account, file.Source, fresh,
+                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError);
+            Ingested?.Invoke(result);
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// What the addon may delete. With an endpoint, only what the server accepted, so the
+    /// addon keeps events until they are really delivered.
+    /// </summary>
+    public IReadOnlyDictionary<string, long> AcksFor(WowInstall install)
+    {
+        var uploading = !string.IsNullOrWhiteSpace(Settings.Endpoint);
+        var acks = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var (source, flavorPath) in _state.SourceInstall)
+        {
+            if (!string.Equals(flavorPath, install.FlavorPath, StringComparison.OrdinalIgnoreCase)) continue;
+            acks[source] = uploading ? _state.Uploaded.GetValueOrDefault(source) : _state.Journaled.GetValueOrDefault(source);
+        }
+        return acks;
+    }
+
+    private async Task<string?> UploadAsync(AddonFile file, CancellationToken ct)
+    {
+        long uploaded = _state.Uploaded.GetValueOrDefault(file.Source);
+        var pending = file.Events.Where(e => e.Seq > uploaded).ToList();
+        if (pending.Count == 0) return null;
+        var buffer = new ArrayBufferWriter<byte>(4096);
+        foreach (var e in pending)
+        {
+            Journal.WriteEnvelope(buffer, e);
+            buffer.GetSpan(1)[0] = (byte)'\n';
+            buffer.Advance(1);
+        }
+        try
+        {
+            using var content = new ReadOnlyMemoryContent(buffer.WrittenMemory);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/x-ndjson");
+            using var response = await _http.PostAsync(Settings.Endpoint, content, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return $"Endpoint answered {(int)response.StatusCode}";
+            _state.Uploaded[file.Source] = pending[^1].Seq;
+            return null;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            return e.Message;
+        }
+    }
+
+    public void SaveSettings() => _paths.SaveSettings(Settings);
+
+    private static async Task<byte[]?> ReadSharedAsync(string path, CancellationToken ct)
+    {
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            try
+            {
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                    bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                var bytes = new byte[stream.Length];
+                await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+                return bytes;
+            }
+            catch (FileNotFoundException) { return null; }
+            catch (IOException) { await Task.Delay(120, ct).ConfigureAwait(false); }
+        }
+        return null;
+    }
+
+    private void StopWatching()
+    {
+        foreach (var w in _watchers) w.Dispose();
+        _watchers.Clear();
+    }
+
+    public void Dispose()
+    {
+        StopWatching();
+        foreach (var cts in _pending.Values) cts.Cancel();
+        _gate.Dispose();
+        _http.Dispose();
+    }
+}
