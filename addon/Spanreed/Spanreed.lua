@@ -68,10 +68,11 @@ local PROBE_APIS = {
   -- Positions
   "C_Map.GetBestMapForUnit", "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfo", "GetPlayerMapPosition",
   -- Units and the combat log
-  "UnitGUID", "UnitClassification", "UnitCreatureType", "UnitReaction", "CombatLogGetCurrentEventInfo",
+  "UnitGUID", "UnitClassification", "UnitCreatureType", "UnitReaction", "UnitPlayerControlled", "UnitIsDead",
+  "CheckInteractDistance", "CombatLogGetCurrentEventInfo",
   -- Vendors
   "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemLink", "GetMerchantItemCostInfo",
-  "C_MerchantFrame.GetItemInfo",
+  "C_MerchantFrame.GetItemInfo", "CanMerchantRepair",
   -- Trainers
   "GetNumTrainerServices", "GetTrainerServiceInfo", "GetTrainerServiceCost", "GetTrainerServiceLevelReq",
   "GetTrainerServiceSkillReq", "GetTrainerServiceItemLink",
@@ -121,6 +122,217 @@ local function probe()
   push("probe", { probe = PROBE_VERSION, version = version, build = build, interface = interface, apis = apis })
   db.probed = probeKey()
   return #PROBE_APIS - #missing, #PROBE_APIS, missing
+end
+
+-- World catalog: facts about NPCs, vendors, trainers and loot, merged by id so the file stays bounded no
+-- matter how long you play. It sits beside the event journal in SpanreedDB.catalog. Every API call is
+-- guarded, because the probe above is how we learn what WoW Forever really has.
+local CATALOG_VERSION = 1
+local GRID = 200 -- sightings are counted per 0.5% map cell
+
+local function api(path)
+  if hasApi(path) then
+    local value = _G
+    for part in path:gmatch("[^.]+") do value = value[part] end
+    return value
+  end
+  return nil
+end
+
+local function catalog()
+  local c = db.catalog
+  if type(c) ~= "table" or c.v ~= CATALOG_VERSION then
+    c = { v = CATALOG_VERSION, gen = 1 }
+    db.catalog = c
+  end
+  c.npc = c.npc or {}
+  c.vendor = c.vendor or {}
+  c.trainer = c.trainer or {}
+  c.loot = c.loot or {}
+  return c
+end
+
+-- "Creature-0-4372-1-11-<npcId>-<spawn>" gives ("npc", npcId); GameObject GUIDs give ("object", id).
+-- Players, pets and anything else return nil, so they never enter the catalog.
+local function parseGuid(guid)
+  if type(guid) ~= "string" then return nil end
+  local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+  if kind == "Creature" or kind == "Vehicle" then return "npc", tonumber(id) end
+  if kind == "GameObject" then return "object", tonumber(id) end
+  return nil
+end
+
+local function npcIdOf(unit)
+  local guid = UnitGUID and UnitGUID(unit)
+  local kind, id = parseGuid(guid)
+  if kind ~= "npc" then return nil end
+  local controlled = api("UnitPlayerControlled")
+  if controlled and controlled(unit) then return nil end
+  return id
+end
+
+local function cell()
+  local map = mapId()
+  local position = api("C_Map.GetPlayerMapPosition")
+  if not map or not position then return nil end
+  local point = position(map, "player")
+  if not point then return nil end
+  local x, y
+  if type(point) == "table" and point.GetXY then x, y = point:GetXY() else x, y = point.x, point.y end
+  if not x or not y or (x == 0 and y == 0) then return nil end
+  return string.format("%d:%d:%d", map, math.floor(x * GRID), math.floor(y * GRID))
+end
+
+-- What the player can see about an NPC; where is only counted when the NPC is close enough to talk to,
+-- because the game reports the player's position, not the NPC's.
+local function noteNpc(unit, service, near)
+  if not db then return nil end
+  local id = npcIdOf(unit)
+  if not id then return nil end
+  local npcs = catalog().npc
+  local n = npcs[id] or {}
+  npcs[id] = n
+  n.name = UnitName(unit) or n.name
+  local level = UnitLevel and UnitLevel(unit)
+  if type(level) == "number" and level > 0 then
+    n.minLevel = math.min(n.minLevel or level, level)
+    n.maxLevel = math.max(n.maxLevel or level, level)
+  end
+  local classification = api("UnitClassification")
+  if classification then n.class = classification(unit) or n.class end
+  local creatureType = api("UnitCreatureType")
+  if creatureType then n.type = creatureType(unit) or n.type end
+  local reaction = api("UnitReaction")
+  if reaction then n.reaction = reaction(unit, "player") or n.reaction end
+  if service then
+    n.services = n.services or {}
+    n.services[service] = true
+  end
+  if near then
+    local where = cell()
+    if where then
+      n.seen = n.seen or {}
+      n.seen[where] = (n.seen[where] or 0) + 1
+    end
+  end
+  n.t = time()
+  return id
+end
+
+local function itemIdOf(link)
+  return link and tonumber(link:match("|Hitem:(%d+)")) or nil
+end
+
+local function snapshotVendor()
+  local id = noteNpc("npc", "vendor", true)
+  local count = api("GetMerchantNumItems")
+  local info = api("GetMerchantItemInfo")
+  local link = api("GetMerchantItemLink")
+  if not id or not count or not info or not link then return end
+  local items = {}
+  for i = 1, count() do
+    local itemId = itemIdOf(link(i))
+    if itemId then
+      local _, _, price, stack, available, _, _, extendedCost = info(i)
+      items[itemId] = { price = price, stack = stack, limit = available, extended = extendedCost or nil }
+    end
+  end
+  local canRepair = api("CanMerchantRepair")
+  if canRepair and canRepair() then catalog().npc[id].services.repair = true end
+  catalog().vendor[id] = { t = time(), items = items }
+end
+
+local function snapshotTrainer()
+  local id = noteNpc("npc", "trainer", true)
+  local count = api("GetNumTrainerServices")
+  local info = api("GetTrainerServiceInfo")
+  if not id or not count or not info then return end
+  local cost = api("GetTrainerServiceCost")
+  local levelReq = api("GetTrainerServiceLevelReq")
+  local skillReq = api("GetTrainerServiceSkillReq")
+  local itemLink = api("GetTrainerServiceItemLink")
+  local services = {}
+  for i = 1, count() do
+    local name, rank, category = info(i)
+    if name and category ~= "header" then
+      local s = { name = name, rank = rank ~= "" and rank or nil }
+      if cost then s.cost = cost(i) end
+      if levelReq then s.level = levelReq(i) end
+      if skillReq then
+        local skill, skillRank = skillReq(i)
+        if skill then s.skill, s.skillRank = skill, skillRank end
+      end
+      if itemLink then s.item = itemIdOf(itemLink(i)) end
+      services[#services + 1] = s
+    end
+  end
+  -- The trainer window only lists what its filters show (by default, what your class can learn).
+  catalog().trainer[id] = { t = time(), services = services, viewer = me }
+end
+
+local lootCounted = {}
+-- A spell the player finished just before the loot window opened says how it was opened: skinning,
+-- herb gathering, mining, pick pocketing, fishing or opening a lock. Kill loot has none.
+local LOOT_SPELL_WINDOW = 2
+local lastCast
+
+local function lootAction()
+  local now = GetTime and GetTime()
+  if lastCast and now and now - lastCast.at <= LOOT_SPELL_WINDOW then return lastCast.spell end
+  return nil
+end
+
+local function recordLoot()
+  local count = api("GetNumLootItems")
+  local slotLink = api("GetLootSlotLink")
+  local slotInfo = api("GetLootSlotInfo")
+  if not count or not slotLink then return end
+  local sources = api("GetLootSourceInfo")
+  local fallback
+  if not sources then
+    -- Without per-slot sources, only a dead target is a safe guess.
+    local dead = api("UnitIsDead")
+    if dead and dead("target") then fallback = UnitGUID("target") end
+  end
+  local loot = catalog().loot
+  local action = lootAction()
+  local opened = {}
+  for slot = 1, count() do
+    local itemId = itemIdOf(slotLink(slot))
+    if itemId then
+      local pairsForSlot = {}
+      if sources then
+        local list = { sources(slot) }
+        for i = 1, #list, 2 do pairsForSlot[#pairsForSlot + 1] = { list[i], list[i + 1] } end
+      elseif fallback then
+        local quantity = 1
+        if slotInfo then quantity = select(3, slotInfo(slot)) or 1 end
+        pairsForSlot[1] = { fallback, quantity }
+      end
+      for _, pair in ipairs(pairsForSlot) do
+        local guid, quantity = pair[1], tonumber(pair[2]) or 1
+        local kind, id = parseGuid(guid)
+        local once = guid .. "|" .. tostring(action or "")
+        if kind and not lootCounted[once] then
+          local key = kind .. ":" .. id .. (action and ("|spell:" .. action) or "")
+          local entry = loot[key] or { opens = 0, items = {} }
+          loot[key] = entry
+          if not opened[once] then
+            opened[once] = true
+            entry.opens = entry.opens + 1
+          end
+          local item = entry.items[itemId] or { drops = 0, total = 0 }
+          entry.items[itemId] = item
+          item.drops = item.drops + 1
+          item.total = item.total + quantity
+        end
+      end
+    end
+  end
+  -- A corpse or node opened again (closed early, or a second look) is not counted twice; skinning the
+  -- same corpse later is a different action and counts separately.
+  for once in pairs(opened) do lootCounted[once] = true end
+  lastCast = nil
 end
 
 local frame = CreateFrame("Frame")
@@ -184,6 +396,23 @@ function handlers.CHAT_MSG_LOOT(text, playerName)
   local name = text:match("|h%[(.-)%]|h")
   local count = tonumber(text:match("x(%d+)%.?$")) or 1
   push("loot", { item = tonumber(itemId), name = name, count = count })
+end
+
+function handlers.PLAYER_TARGET_CHANGED()
+  local close = api("CheckInteractDistance")
+  noteNpc("target", nil, close and close("target", 3) or false)
+end
+
+function handlers.MERCHANT_SHOW() snapshotVendor() end
+function handlers.MERCHANT_UPDATE() snapshotVendor() end
+function handlers.TRAINER_SHOW() snapshotTrainer() end
+function handlers.GOSSIP_SHOW() noteNpc("npc", "gossip", true) end
+function handlers.TAXIMAP_OPENED() noteNpc("npc", "flight", true) end
+function handlers.BANKFRAME_OPENED() noteNpc("npc", "banker", true) end
+function handlers.AUCTION_HOUSE_SHOW() noteNpc("npc", "auctioneer", true) end
+function handlers.LOOT_OPENED() recordLoot() end
+function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellId)
+  if unit == "player" and type(spellId) == "number" and GetTime then lastCast = { spell = spellId, at = GetTime() } end
 end
 
 function handlers.PLAYER_DEAD()

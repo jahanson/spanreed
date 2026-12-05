@@ -1,5 +1,111 @@
 
 SpanreedDB = {
+	["catalog"] = {
+		["gen"] = 1,
+		["loot"] = {
+			["npc:299"] = {
+				["items"] = {
+					[2672] = {
+						["drops"] = 1,
+						["total"] = 2,
+					},
+					[7073] = {
+						["drops"] = 1,
+						["total"] = 1,
+					},
+				},
+				["opens"] = 1,
+			},
+			["npc:299|spell:8613"] = {
+				["items"] = {
+					[7286] = {
+						["drops"] = 1,
+						["total"] = 1,
+					},
+				},
+				["opens"] = 1,
+			},
+		},
+		["npc"] = {
+			[1103] = {
+				["class"] = "normal",
+				["maxLevel"] = 12,
+				["minLevel"] = 12,
+				["name"] = "Eldrin",
+				["reaction"] = 4,
+				["seen"] = {
+					["37:83:130"] = 1,
+				},
+				["services"] = {
+					["trainer"] = true,
+				},
+				["t"] = 1764900009,
+				["type"] = "Humanoid",
+			},
+			[1250] = {
+				["class"] = "normal",
+				["maxLevel"] = 10,
+				["minLevel"] = 10,
+				["name"] = "Drake Lindgren",
+				["reaction"] = 4,
+				["seen"] = {
+					["37:83:130"] = 1,
+				},
+				["services"] = {
+					["repair"] = true,
+					["vendor"] = true,
+				},
+				["t"] = 1764900007,
+				["type"] = "Humanoid",
+			},
+			[299] = {
+				["class"] = "normal",
+				["maxLevel"] = 2,
+				["minLevel"] = 2,
+				["name"] = "Diseased Young Wolf",
+				["reaction"] = 2,
+				["seen"] = {
+					["37:83:130"] = 1,
+				},
+				["t"] = 1764900011,
+				["type"] = "Beast",
+			},
+		},
+		["trainer"] = {
+			[1103] = {
+				["services"] = {
+					{
+						["cost"] = 50,
+						["item"] = 4343,
+						["level"] = 5,
+						["name"] = "Brown Linen Pants",
+						["skill"] = "Tailoring",
+						["skillRank"] = 30,
+					}, -- [1]
+				},
+				["t"] = 1764900010,
+				["viewer"] = "Veriwind-Horizon",
+			},
+		},
+		["v"] = 1,
+		["vendor"] = {
+			[1250] = {
+				["items"] = {
+					[2320] = {
+						["limit"] = -1,
+						["price"] = 10,
+						["stack"] = 1,
+					},
+					[6270] = {
+						["limit"] = 1,
+						["price"] = 200,
+						["stack"] = 1,
+					},
+				},
+				["t"] = 1764900008,
+			},
+		},
+	},
 	["events"] = {
 		{
 			["c"] = "Veriwind-Horizon",
@@ -20,7 +126,7 @@ SpanreedDB = {
 				["C_Item.GetItemInfo"] = false,
 				["C_Map.GetBestMapForUnit"] = true,
 				["C_Map.GetMapInfo"] = false,
-				["C_Map.GetPlayerMapPosition"] = false,
+				["C_Map.GetPlayerMapPosition"] = true,
 				["C_MerchantFrame.GetItemInfo"] = false,
 				["C_QuestLog.GetAllCompletedQuestIDs"] = false,
 				["C_QuestLog.IsQuestFlaggedCompleted"] = false,
@@ -28,6 +134,8 @@ SpanreedDB = {
 				["C_Spell.GetSpellInfo"] = false,
 				["C_TaxiMap.GetAllTaxiNodes"] = false,
 				["C_TradeSkillUI.GetAllRecipeIDs"] = false,
+				["CanMerchantRepair"] = true,
+				["CheckInteractDistance"] = true,
 				["CombatLogGetCurrentEventInfo"] = false,
 				["GetContainerItemInfo"] = false,
 				["GetFactionInfo"] = false,
@@ -35,19 +143,19 @@ SpanreedDB = {
 				["GetInboxNumItems"] = false,
 				["GetInstanceInfo"] = false,
 				["GetItemInfo"] = false,
-				["GetLootSlotInfo"] = false,
-				["GetLootSlotLink"] = false,
-				["GetLootSourceInfo"] = false,
+				["GetLootSlotInfo"] = true,
+				["GetLootSlotLink"] = true,
+				["GetLootSourceInfo"] = true,
 				["GetMerchantItemCostInfo"] = false,
-				["GetMerchantItemInfo"] = false,
-				["GetMerchantItemLink"] = false,
-				["GetMerchantNumItems"] = false,
+				["GetMerchantItemInfo"] = true,
+				["GetMerchantItemLink"] = true,
+				["GetMerchantNumItems"] = true,
 				["GetNumCrafts"] = false,
 				["GetNumFactions"] = false,
-				["GetNumLootItems"] = false,
+				["GetNumLootItems"] = true,
 				["GetNumSkillLines"] = false,
 				["GetNumTradeSkills"] = false,
-				["GetNumTrainerServices"] = false,
+				["GetNumTrainerServices"] = true,
 				["GetPlayerMapPosition"] = false,
 				["GetQuestID"] = false,
 				["GetQuestLogRewardInfo"] = false,
@@ -56,17 +164,19 @@ SpanreedDB = {
 				["GetSpellInfo"] = false,
 				["GetTradeSkillInfo"] = false,
 				["GetTradeSkillItemLink"] = false,
-				["GetTrainerServiceCost"] = false,
-				["GetTrainerServiceInfo"] = false,
-				["GetTrainerServiceItemLink"] = false,
-				["GetTrainerServiceLevelReq"] = false,
-				["GetTrainerServiceSkillReq"] = false,
+				["GetTrainerServiceCost"] = true,
+				["GetTrainerServiceInfo"] = true,
+				["GetTrainerServiceItemLink"] = true,
+				["GetTrainerServiceLevelReq"] = true,
+				["GetTrainerServiceSkillReq"] = true,
 				["NumTaxiNodes"] = false,
 				["TaxiNodeName"] = false,
-				["UnitClassification"] = false,
-				["UnitCreatureType"] = false,
-				["UnitGUID"] = false,
-				["UnitReaction"] = false,
+				["UnitClassification"] = true,
+				["UnitCreatureType"] = true,
+				["UnitGUID"] = true,
+				["UnitIsDead"] = true,
+				["UnitPlayerControlled"] = true,
+				["UnitReaction"] = true,
 			},
 			["build"] = "71309",
 			["c"] = "Veriwind-Horizon",
@@ -107,13 +217,13 @@ SpanreedDB = {
 			["k"] = "logout",
 			["money"] = 123956,
 			["seq"] = 6,
-			["t"] = 1764900007,
+			["t"] = 1764900012,
 			["zone"] = "Elwynn Forest",
 		}, -- [6]
 	},
 	["id"] = "69323ca1ffffffff9474ba98",
 	["nextSeq"] = 7,
 	["probed"] = "1:71309",
-	["savedAt"] = 1764900008,
+	["savedAt"] = 1764900013,
 	["schema"] = 1,
 }

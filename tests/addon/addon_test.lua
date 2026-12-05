@@ -12,15 +12,53 @@ function CreateFrame()
   frames[#frames + 1] = f
   return f
 end
-function UnitName() return "Veriwind" end
+-- Units the catalog sees. "player" stays the default for every stub.
+local units = {}
+function UnitName(unit) return units[unit] and units[unit].name or "Veriwind" end
+function UnitGUID(unit) if units[unit] then return units[unit].guid end return unit == "player" and "Player-4372-0ABCDEF0" or nil end
+function UnitClassification(unit) return units[unit] and units[unit].class or "normal" end
+function UnitCreatureType(unit) return units[unit] and units[unit].ctype or "Humanoid" end
+function UnitReaction(unit) return units[unit] and units[unit].reaction or 4 end
+function UnitPlayerControlled(unit) return units[unit] and units[unit].controlled or false end
+function UnitIsDead(unit) return units[unit] and units[unit].dead or false end
+function CheckInteractDistance() return true end
+local gameTime = 100
+function GetTime() return gameTime end
 function GetNormalizedRealmName() return "Horizon" end
 function GetRealmName() return "Horizon" end
 function GetMoney() return money end
-function UnitLevel() return 42 end
+function UnitLevel(unit) return units[unit] and units[unit].level or 42 end
 function UnitClass() return "Mage", "MAGE" end
 function GetRealZoneText() return "Elwynn Forest" end
 function GetBuildInfo() return "1.60.1", "71309", "Dec 4 2026", 16001 end
-C_Map = { GetBestMapForUnit = function() return 37 end }
+C_Map = {
+  GetBestMapForUnit = function() return 37 end,
+  GetPlayerMapPosition = function() return { GetXY = function() return 0.4171, 0.6523 end } end,
+}
+-- A vendor (a recipe with limited stock), a trainer and two loot windows, as the game reports them.
+local merchant = {
+  { "|cffffffff|Hitem:2320::::::::|h[Coarse Thread]|h|r", "Coarse Thread", 10, 1, -1 },
+  { "|cff1eff00|Hitem:6270::::::::|h[Pattern: Blue Linen Vest]|h|r", "Pattern: Blue Linen Vest", 200, 1, 1 },
+}
+function GetMerchantNumItems() return #merchant end
+function GetMerchantItemLink(i) return merchant[i][1] end
+function GetMerchantItemInfo(i) local m = merchant[i]; return m[2], 0, m[3], m[4], m[5], true, true, false end
+function CanMerchantRepair() return true end
+local trainer = {
+  { "Recipes", "", "header" },
+  { "Brown Linen Pants", "", "available", 50, 5, "Tailoring", 30, "|cffffffff|Hitem:4343::::::::|h[Brown Linen Pants]|h|r" },
+}
+function GetNumTrainerServices() return #trainer end
+function GetTrainerServiceInfo(i) local t = trainer[i]; return t[1], t[2], t[3] end
+function GetTrainerServiceCost(i) return trainer[i][4] end
+function GetTrainerServiceLevelReq(i) return trainer[i][5] end
+function GetTrainerServiceSkillReq(i) return trainer[i][6], trainer[i][7], true end
+function GetTrainerServiceItemLink(i) return trainer[i][8] end
+local lootSlots = {}
+function GetNumLootItems() return #lootSlots end
+function GetLootSlotLink(slot) return lootSlots[slot].link end
+function GetLootSlotInfo(slot) return 0, "", lootSlots[slot].count end
+function GetLootSourceInfo(slot) return lootSlots[slot].guid, lootSlots[slot].count end
 C_QuestLog = { GetTitleForQuestID = function(id) return id == 783 and "A Threat Within" or nil end }
 function Ambiguate(name) return (name:gsub("%-.*$", "")) end
 function ReloadUI() end
@@ -48,13 +86,56 @@ fire(f, "PLAYER_MONEY")
 fire(f, "CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:2589::::::::42:::::::|h[Linen Cloth]|h|rx2.", "Veriwind-Horizon")
 fire(f, "CHAT_MSG_LOOT", "Anna receives loot: |cffffffff|Hitem:2589::::::::42:::::::|h[Linen Cloth]|h|r.", "Ixchel-Horizon")
 fire(f, "QUEST_ACCEPTED", 5, 783)
+
+-- World catalog: a vendor, a trainer, a kill, the same corpse skinned, and units that must stay out.
+local wolf = "Creature-0-4372-0-11-299-00004A1B2C"
+units.npc = { guid = "Creature-0-4372-0-11-1250-00003C4D5E", name = "Drake Lindgren", level = 10 }
+fire(f, "MERCHANT_SHOW")
+units.npc = { guid = "Creature-0-4372-0-11-1103-00005E6F70", name = "Eldrin", level = 12 }
+fire(f, "TRAINER_SHOW")
+units.target = { guid = wolf, name = "Diseased Young Wolf", level = 2, class = "normal", ctype = "Beast", reaction = 2, dead = true }
+fire(f, "PLAYER_TARGET_CHANGED")
+lootSlots = {
+  { link = "|cff9d9d9d|Hitem:7073::::::::|h[Broken Fang]|h|r", count = 1, guid = wolf },
+  { link = "|cffffffff|Hitem:2672::::::::|h[Stringy Wolf Meat]|h|r", count = 2, guid = wolf },
+}
+fire(f, "LOOT_OPENED")
+fire(f, "LOOT_OPENED") -- the same window opened again
+gameTime = 110
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-4372-0-1", 8613)
+gameTime = 111
+lootSlots = { { link = "|cffffffff|Hitem:7286::::::::|h[Black Whelp Scale]|h|r", count = 1, guid = wolf } }
+fire(f, "LOOT_OPENED")
+units.target = { guid = "Player-4372-0BEEF000", name = "Ixchel" }
+fire(f, "PLAYER_TARGET_CHANGED")
+units.target = { guid = "Creature-0-4372-0-11-1860-0000AAAAAA", name = "Voidwalker", controlled = true }
+fire(f, "PLAYER_TARGET_CHANGED")
 fire(f, "PLAYER_LOGOUT")
+
+local cat = SpanreedDB.catalog
+local vendor = cat.vendor[1250]
+check("vendor: items by id with price, stack and limited stock", vendor and vendor.items[2320].price == 10
+  and vendor.items[2320].limit == -1 and vendor.items[6270].limit == 1 and vendor.items[6270].price == 200)
+check("vendor: NPC marked as vendor and repairer, with a 0.5% map cell", cat.npc[1250].services.vendor
+  and cat.npc[1250].services.repair and cat.npc[1250].seen["37:83:130"] == 1)
+local service = cat.trainer[1103] and cat.trainer[1103].services
+check("trainer: headers skipped; cost, level, skill and item kept", service and #service == 1 and service[1].name == "Brown Linen Pants"
+  and service[1].cost == 50 and service[1].level == 5 and service[1].skill == "Tailoring" and service[1].skillRank == 30 and service[1].item == 4343)
+local kill = cat.loot["npc:299"]
+check("loot: kill counted once even when the window reopens", kill and kill.opens == 1 and kill.items[7073].drops == 1
+  and kill.items[2672].total == 2)
+local skin = cat.loot["npc:299|spell:8613"]
+check("loot: skinning the same corpse is its own source", skin and skin.opens == 1 and skin.items[7286].drops == 1)
+check("npc: name, level, type and reaction from the target", cat.npc[299].name == "Diseased Young Wolf" and cat.npc[299].minLevel == 2
+  and cat.npc[299].type == "Beast" and cat.npc[299].reaction == 2)
+check("npc: players and player-controlled pets stay out", cat.npc[1860] == nil and next(cat.npc, nil) ~= nil
+  and (function() for id, n in pairs(cat.npc) do if n.name == "Ixchel" then return false end end return true end)())
 
 local ev = SpanreedDB.events
 check("records 6 events (other player's loot ignored)", #ev == 6)
 check("login carries character and level", ev[1].k == "login" and ev[1].c == "Veriwind-Horizon" and ev[1].level == 42)
 check("first login probes the client's APIs", ev[2].k == "probe" and ev[2].build == "71309" and ev[2].interface == 16001
-  and ev[2].apis["C_Map.GetBestMapForUnit"] == true and ev[2].apis["GetLootSourceInfo"] == false)
+  and ev[2].apis["C_Map.GetBestMapForUnit"] == true and ev[2].apis["C_TradeSkillUI.GetAllRecipeIDs"] == false)
 check("money delta is +500", ev[3].k == "money" and ev[3].delta == 500)
 check("loot parses item id, name and count", ev[4].k == "loot" and ev[4].item == 2589 and ev[4].name == "Linen Cloth" and ev[4].count == 2)
 check("classic QUEST_ACCEPTED signature gives quest id and title", ev[5].quest == 783 and ev[5].title == "A Threat Within")

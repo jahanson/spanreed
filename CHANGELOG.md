@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
 so each section must state what was actually verified.
 
+## [Unreleased]
+
+### Added
+
+- API probe. The addon records which of 57 game APIs the client has, once per game build and on
+  `/spanreed probe`, which also prints the result. The feed shows it as "Game API check".
+- World catalog, first lane. The addon keeps `SpanreedDB.catalog`, merged by id so it stays bounded:
+  - NPCs: name, level range, classification, type, reaction, services, and sightings per 0.5% map cell
+    (counted only within talking range).
+  - Vendors: each item's price, stack and stock limit.
+  - Trainers: each service's cost, level, skill requirement and taught item.
+  - Loot by source: per NPC or object, split by how it was opened (a kill, or skinning, gathering and so on).
+  Players and player-controlled units are never recorded. The desktop client doesn't read the catalog yet.
+
 ## [0.1.2] - 2026-12-05
 
 ### Added

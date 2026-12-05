@@ -46,7 +46,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     Check("addon output: probe keeps the build and a present/missing flag per API",
         probe.Text("build") == "71309" && probe.Number("interface") == 16001
         && probe.Data.GetProperty("apis").GetProperty("C_Map.GetBestMapForUnit").GetBoolean()
-        && !probe.Data.GetProperty("apis").GetProperty("GetLootSourceInfo").GetBoolean());
+        && !probe.Data.GetProperty("apis").GetProperty("C_TradeSkillUI.GetAllRecipeIDs").GetBoolean());
     var probeText = EventFormatter.Describe(probe);
     Check("addon output: probe feed text counts present APIs", probeText.Title.StartsWith("Game API check: ", StringComparison.Ordinal)
         && probeText.Title.EndsWith(" present", StringComparison.Ordinal) && probeText.Detail.StartsWith("Missing: ", StringComparison.Ordinal));
