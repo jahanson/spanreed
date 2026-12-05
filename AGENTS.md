@@ -32,7 +32,9 @@ dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-resto
 - `NuGet.Config` clears other sources and maps every package ID to nuget.org. A new package needs a mapping
   entry. Prefer in-box APIs: each dependency widens the supply chain.
 - Spanreed.Core stays trimming and Native AOT compatible: source-generated JSON, `[GeneratedRegex]`, no
-  reflection, ordinal string comparison (`InvariantGlobalization` is on).
+  reflection over types (reading assembly attributes, as `SpanreedVersion` does, is fine), ordinal string
+  comparison (`InvariantGlobalization` is on).
+- Never hard-code the product version in code or tests; use `SpanreedVersion.Value`.
 - Third-party GitHub Actions are pinned to full commit SHAs; keep them pinned and keep both workflows aligned.
 
 ## Safety

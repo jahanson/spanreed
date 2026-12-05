@@ -4,13 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
 so each section must state what was actually verified.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-05
 
 ### Added
 
 - Signed per-user installer, `Install-Spanreed.ps1`, published with each release. The release workflow
   stamps it with the version and the app zip's SHA-256 before signing, so its signature covers every file.
 - Releases now publish when a `Version.props` change merges into `main`; the workflow creates the tag.
+
+### Fixed
+
+- The journal envelope's `softwareVersion` and the generated `Spanreed_Link` TOC were hard-coded to 0.1.0.
+  Both now come from `Version.props` through `SpanreedVersion`, and the C# harness checks it.
+
+### Verification
+
+- CI passed on Ubuntu (Lua addon test, installer lint with PSScriptAnalyzer 1.25.0, version check) and Windows
+  (locked restore, format check, C# tests, self-contained publish).
+- The installer's stamping step was tested locally; this release is the first to sign and publish it, and
+  the first published by merging a version bump. The addon has still not run in the real game.
 
 ## [0.1.0] - 2026-12-04
 

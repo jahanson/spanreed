@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Spanreed.Core;
 using Spanreed.Core.Lua;
 using Spanreed.Core.Sync;
 using Spanreed.Core.Wow;
@@ -90,7 +91,8 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         AddonFiles.Install(install, Path.Combine(FindRepoRoot(), "addon", "Spanreed"), new Dictionary<string, long>());
         var toc = File.ReadAllText(Path.Combine(install.AddOnsPath, "Spanreed", "Spanreed.toc"));
         Check("install: TOC stamped with the install's interface number", toc.Contains("## Interface: 16001", StringComparison.Ordinal));
-        Check("install: status reports version 0.1.0", AddonFiles.GetStatus(install) is { Installed: true, Version: "0.1.0", LinkPresent: true });
+        Check($"install: status reports the source version {SpanreedVersion.Value}",
+            AddonFiles.GetStatus(install) is { Installed: true, LinkPresent: true } status && status.Version == SpanreedVersion.Value);
 
         var paths = new SpanreedPaths(Path.Combine(temp.FullName, "home"));
         using (var engine = new SyncEngine(paths))
@@ -108,6 +110,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
             Check("link: Link.lua parses and acks the source at 5", link["SpanreedLink"].AsTable!["ack"].AsTable![source].AsInt64 == 5);
             var linkToc = File.ReadAllText(Path.Combine(install.AddOnsPath, "Spanreed_Link", "Spanreed_Link.toc"));
             Check("link: TOC uses the install's interface number", linkToc.StartsWith("## Interface: 16001", StringComparison.Ordinal));
+            Check("link: TOC carries the source version", linkToc.Contains($"## Version: {SpanreedVersion.Value}\n", StringComparison.Ordinal));
 
             // The game appends event 6 and rewrites the file.
             var text = File.ReadAllText(svFile).Replace("\t[\"events\"] = {\n",

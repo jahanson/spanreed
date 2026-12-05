@@ -38,7 +38,7 @@ public sealed class Journal(string directory)
         w.WriteStartObject();
         w.WriteString("schema"u8, Schema);
         w.WriteString("software"u8, "Spanreed");
-        w.WriteString("softwareVersion"u8, "0.1.0");
+        w.WriteString("softwareVersion"u8, SpanreedVersion.Value);
         w.WriteString("source"u8, e.Source);
         w.WriteString("account"u8, e.Account);
         w.WriteString("flavor"u8, e.Flavor);
