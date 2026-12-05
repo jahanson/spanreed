@@ -1,4 +1,3 @@
-#Requires -Version 7.4
 <#
 .SYNOPSIS
 Installs the Spanreed release this script was published with, for the current Windows user.
@@ -8,28 +7,59 @@ workflow writes that release's version and the SHA-256 of spanreed-<version>-win
 script, so the script's Authenticode signature vouches for every file in the zip. The source copy in
 the repository has no version or hash and refuses to run.
 
-Requires GitHub CLI signed in with access to jahanson/spanreed while the repository is private. The app
-is self-contained, so no .NET or Windows App SDK install is needed. Each version gets its own folder;
-earlier versions are kept and an existing version is never overwritten. Installation never starts
-Spanreed, never elevates, and never touches a game folder: the app's "Install addon" button does that.
+Runs in 64-bit PowerShell 7.4 or newer. Started from Windows PowerShell 5.1, it hands itself to pwsh
+with the same arguments. Requires GitHub CLI signed in with access to jahanson/spanreed while the
+repository is private. The app is self-contained, so no .NET or Windows App SDK install is needed. Each
+version gets its own folder; earlier versions are kept and an existing version is never overwritten. The
+spanreed command (InstallRoot\bin\spanreed.cmd) and the Start Menu shortcut point at the version just
+installed. Installation never starts Spanreed, never elevates, and never touches a game folder: the app's
+"Install addon" button does that.
 .PARAMETER InstallRoot
 Application directory. Defaults to LocalApplicationData\Programs\Spanreed.
 .PARAMETER ShortcutDirectory
 Shortcut location. Defaults to the current user's Start Menu Programs folder.
 .PARAMETER NoShortcut
 Do not create or update the Spanreed Start Menu shortcut.
+.PARAMETER NoPath
+Do not add InstallRoot\bin, the folder holding the spanreed command, to the user PATH.
 .EXAMPLE
 gh release download --repo jahanson/spanreed --pattern Install-Spanreed.ps1 --dir $env:TEMP --clobber
-& (Join-Path $env:TEMP 'Install-Spanreed.ps1') -WhatIf
+pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1" -WhatIf
 .EXAMPLE
-& (Join-Path $env:TEMP 'Install-Spanreed.ps1') -InstallRoot V:\Apps\Spanreed -NoShortcut
+pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1" -InstallRoot V:\Apps\Spanreed -NoShortcut -NoPath
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$InstallRoot = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Spanreed'),
     [string]$ShortcutDirectory = [Environment]::GetFolderPath('Programs'),
-    [switch]$NoShortcut
+    [switch]$NoShortcut,
+    [switch]$NoPath
 )
+
+# Windows PowerShell 5.1 can start this script but not run it, so hand it to PowerShell 7 with the same
+# arguments. The whole file must still parse in Windows PowerShell 5.1 (CI checks the hand-off).
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $pwsh = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $pwsh) {
+        throw 'The Spanreed installer needs PowerShell 7.4 or newer. Install it with "winget install -e Microsoft.PowerShell", open a new terminal and run this again.'
+    }
+    if ([string]::IsNullOrEmpty($PSCommandPath)) { throw 'Run the downloaded Install-Spanreed.ps1 file directly.' }
+    $forward = @('-NoLogo', '-NoProfile', '-File', $PSCommandPath)
+    foreach ($bound in $PSBoundParameters.GetEnumerator()) {
+        if ($bound.Value -is [System.Management.Automation.SwitchParameter]) {
+            if ($bound.Value.IsPresent) { $forward += '-' + $bound.Key }
+            continue
+        }
+        # Windows PowerShell quotes an argument that has spaces but leaves a trailing backslash to escape the
+        # closing quote, so drop it.
+        $text = [string]$bound.Value
+        if ($text -match '\s') { $text = $text.TrimEnd('\') }
+        $forward += '-' + $bound.Key
+        $forward += $text
+    }
+    & $pwsh.Source @forward
+    exit $LASTEXITCODE
+}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -40,12 +70,21 @@ $zipSha256 = '__SPANREED_ZIP_SHA256__'
 $repository = 'jahanson/spanreed'
 $expectedPublisher = 'Joseph Hanson'
 
-if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
-    throw 'Run this installer in 64-bit PowerShell 7.4 or newer on Windows.'
+$version = $PSVersionTable.PSVersion
+if ($version.Major -lt 7 -or ($version.Major -eq 7 -and $version.Minor -lt 4) -or -not $IsWindows -or -not [Environment]::Is64BitProcess) {
+    throw 'Run this installer in 64-bit PowerShell 7.4 or newer on Windows ("winget install -e Microsoft.PowerShell").'
 }
 if ($releaseVersion -cnotmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$' -or $zipSha256 -cnotmatch '^[0-9a-f]{64}$') {
     throw 'This is the unsigned source copy. Download Install-Spanreed.ps1 from a Spanreed release and run that.'
 }
+
+foreach ($path in @($InstallRoot, $ShortcutDirectory)) {
+    if ([string]::IsNullOrWhiteSpace($path) -or -not [IO.Path]::IsPathFullyQualified($path) -or $path.Contains('"') -or $path.Contains(';')) {
+        throw 'Locations must be nonempty absolute filesystem paths without quotes or semicolons.'
+    }
+}
+$InstallRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+$ShortcutDirectory = [IO.Path]::GetFullPath($ShortcutDirectory)
 
 function Assert-SignedByPublisher {
     param([string]$Path, [string]$Name)
@@ -62,14 +101,6 @@ if ([string]::IsNullOrEmpty($PSCommandPath)) { throw 'Run the downloaded Install
 Assert-SignedByPublisher -Path $PSCommandPath -Name 'Install-Spanreed.ps1'
 $null = Get-Command gh -CommandType Application -ErrorAction Stop
 
-foreach ($path in @($InstallRoot, $ShortcutDirectory)) {
-    if ([string]::IsNullOrWhiteSpace($path) -or -not [IO.Path]::IsPathFullyQualified($path) -or $path.Contains('"')) {
-        throw 'Locations must be nonempty absolute filesystem paths without quotes.'
-    }
-}
-$InstallRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
-$ShortcutDirectory = [IO.Path]::GetFullPath($ShortcutDirectory)
-
 $tag = "v$releaseVersion"
 $assetName = "spanreed-$releaseVersion-win-x64.zip"
 $json = & gh api "repos/$repository/releases/tags/$tag"
@@ -79,10 +110,11 @@ if ($release.draft) { throw "Release $tag is still a draft." }
 if (@($release.assets | Where-Object name -CEQ $assetName).Count -ne 1) { throw "Missing or ambiguous asset: $assetName" }
 
 $destination = Join-Path $InstallRoot $tag
+$binDirectory = Join-Path $InstallRoot 'bin'
 if (Test-Path -LiteralPath $destination) {
     throw "Version already exists: $destination. Choose another -InstallRoot to reinstall; existing files are never overwritten."
 }
-if (-not $PSCmdlet.ShouldProcess($destination, "Install Spanreed $releaseVersion and configure the current-user shortcut (enabled: $(-not $NoShortcut))")) {
+if (-not $PSCmdlet.ShouldProcess($destination, "Install Spanreed $releaseVersion and point the spanreed command at it (Start Menu shortcut: $(-not $NoShortcut); add $binDirectory to the user PATH: $(-not $NoPath))")) {
     return
 }
 
@@ -125,8 +157,64 @@ try {
         $shortcut.Description = 'Spanreed: syncs your WoW Forever play sessions'
         $shortcut.Save()
     }
+
+    # The spanreed command is a launcher in InstallRoot\bin. Only that folder goes on PATH, so the app's own
+    # DLLs never join other programs' DLL search path. It finds the app relative to itself (%~dp0), so a
+    # non-ASCII profile path never has to pass through the batch file's code page; start returns at once.
+    $null = New-Item -ItemType Directory -Path $binDirectory -Force
+    $commandPath = Join-Path $binDirectory 'spanreed.cmd'
+    $launcher = @(
+        '@echo off'
+        "rem Written by Install-Spanreed.ps1 for Spanreed $releaseVersion. Starts that version and returns."
+        "start `"`" /D `"%~dp0..\$tag`" `"%~dp0..\$tag\Spanreed.exe`" %*"
+    ) -join "`r`n"
+    $pending = Join-Path $binDirectory ('.spanreed-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    [IO.File]::WriteAllText($pending, $launcher + "`r`n", [Text.Encoding]::ASCII)
+    Move-Item -LiteralPath $pending -Destination $commandPath -Force
+
+    $pathUpdated = $false
+    if (-not $NoPath) {
+        $isBinEntry = {
+            $entry = [Environment]::ExpandEnvironmentVariables($_)
+            [IO.Path]::IsPathFullyQualified($entry) -and
+            [string]::Equals([IO.Path]::GetFullPath($entry).TrimEnd('\'), $binDirectory, [StringComparison]::OrdinalIgnoreCase)
+        }
+        # Read and write the raw registry value so %VARIABLE% entries and their REG_EXPAND_SZ type survive.
+        $environmentKey = Get-Item -LiteralPath 'HKCU:\Environment'
+        $current = "$($environmentKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))"
+        $kind = if ($null -ne $environmentKey.GetValue('Path')) { $environmentKey.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+        if (@($current.Split(';', [StringSplitOptions]::RemoveEmptyEntries).Where($isBinEntry)).Count -eq 0) {
+            $updated = (@($current.Split(';', [StringSplitOptions]::RemoveEmptyEntries)) + $binDirectory) -join ';'
+            Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name Path -Value $updated -Type $kind
+            # Tell Explorer and new terminals that the environment changed.
+            if (-not ('Spanreed.Installer.Environment' -as [type])) {
+                Add-Type -Namespace Spanreed.Installer -Name Environment -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+'@
+            }
+            # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, 5 s per window.
+            $broadcastResult = [UIntPtr]::Zero
+            $null = [Spanreed.Installer.Environment]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$broadcastResult)
+            $pathUpdated = $true
+        }
+        # Make the command available in this session too (effective when the script runs in the caller's scope).
+        if (@($env:Path.Split(';', [StringSplitOptions]::RemoveEmptyEntries).Where($isBinEntry)).Count -eq 0) {
+            $env:Path = (@($env:Path.Split(';', [StringSplitOptions]::RemoveEmptyEntries)) + $binDirectory) -join ';'
+        }
+    }
+
     Remove-Item -LiteralPath $stage -Recurse -Force
-    [pscustomobject]@{ Version = $releaseVersion; InstallDirectory = $destination; Shortcut = $shortcutPath }
+    [pscustomobject]@{
+        Version          = $releaseVersion
+        InstallDirectory = $destination
+        Command          = $commandPath
+        UserPathUpdated  = $pathUpdated
+        Shortcut         = $shortcutPath
+    }
+    if ($pathUpdated) {
+        Write-Information -MessageData "Added $binDirectory to your user PATH. Open a new terminal window, then run: spanreed" -InformationAction Continue
+    }
 }
 catch {
     Write-Warning "Installation did not complete. Download and validation evidence remains in $stage. Earlier versions were kept."

@@ -1,15 +1,30 @@
 # Per-user installation
 
-Use 64-bit PowerShell 7.4 or newer on Windows and GitHub CLI signed in with access to this private
-repository. Nothing else is needed: the app is self-contained (.NET and the Windows App SDK ship inside it).
+You need 64-bit Windows, PowerShell 7.4 or newer, and GitHub CLI signed in with access to this private
+repository. Nothing else: the app is self-contained (.NET and the Windows App SDK ship inside it).
 
 ```powershell
-gh auth status
-gh release download --repo jahanson/spanreed --pattern Install-Spanreed.ps1 --dir $env:TEMP --clobber
-Get-AuthenticodeSignature -LiteralPath (Join-Path $env:TEMP 'Install-Spanreed.ps1')
-& (Join-Path $env:TEMP 'Install-Spanreed.ps1') -WhatIf
-& (Join-Path $env:TEMP 'Install-Spanreed.ps1')
+winget install -e Microsoft.PowerShell   # if pwsh is missing
+winget install -e GitHub.cli             # if gh is missing, then: gh auth login
 ```
+
+Install or upgrade from any PowerShell or Windows PowerShell prompt, then open a new terminal window and run
+`spanreed` (or use the Start Menu shortcut):
+
+```powershell
+gh release download --repo jahanson/spanreed --pattern Install-Spanreed.ps1 --dir $env:TEMP --clobber; pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1"
+```
+
+To look before installing:
+
+```powershell
+Get-AuthenticodeSignature -LiteralPath "$env:TEMP\Install-Spanreed.ps1"
+pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1" -WhatIf
+```
+
+From 0.1.2 on, the installer also works when started directly from Windows PowerShell 5.1
+(`& "$env:TEMP\Install-Spanreed.ps1"`): it hands itself to `pwsh` with the same arguments, or says how to install
+PowerShell 7 when `pwsh` is missing. The 0.1.1 installer needs the `pwsh -File` form.
 
 `gh release download` without a tag takes the latest release. Each release publishes its own installer,
 and that installer installs exactly that release. To install an older version, download the installer
@@ -17,14 +32,15 @@ from that version's release (`gh release download v0.2.0 ...`). Releases before 
 (0.1.0) are installed by unzipping the app zip by hand.
 
 ```powershell
-& (Join-Path $env:TEMP 'Install-Spanreed.ps1') -InstallRoot 'V:\Apps\Spanreed' -NoShortcut
+pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1" -InstallRoot 'V:\Apps\Spanreed' -NoShortcut -NoPath
 ```
 
-Defaults: the app goes to `%LOCALAPPDATA%\Programs\Spanreed\v<version>`, and `Spanreed.lnk` goes to the
-current user's Start Menu Programs folder. `-InstallRoot` and `-ShortcutDirectory` override these (absolute
-paths only); `-NoShortcut` skips the shortcut. `-WhatIf` reads release metadata only: it downloads nothing
-and changes nothing. Spanreed keeps its own data in `%LOCALAPPDATA%\Spanreed`, which the installer never
-touches.
+Defaults: the app goes to `%LOCALAPPDATA%\Programs\Spanreed\v<version>`, the `spanreed` command to
+`%LOCALAPPDATA%\Programs\Spanreed\bin\spanreed.cmd`, and `Spanreed.lnk` to the current user's Start Menu
+Programs folder. `-InstallRoot` and `-ShortcutDirectory` override these (absolute paths only); `-NoShortcut`
+skips the shortcut and `-NoPath` leaves the user PATH alone. `-WhatIf` reads release metadata only: it
+downloads nothing and changes nothing. Spanreed keeps its own data in `%LOCALAPPDATA%\Spanreed`, which the
+installer never touches.
 
 ## What the installer checks
 
@@ -41,7 +57,17 @@ There is no flag to skip a check. Any failure stops before anything is moved and
 ## What it changes
 
 Each version gets its own folder; an existing version folder is never overwritten (to reinstall, choose
-another `-InstallRoot`). Earlier versions stay. A newer installer points `Spanreed.lnk` at the new version.
-Installation does not start Spanreed, elevate, change PATH, add startup tasks, or touch a game folder:
-installing the addon into WoW is the app's "Install addon" button. To uninstall, close Spanreed and delete
-its version folders and the shortcut; delete `%LOCALAPPDATA%\Spanreed` too if you don't want the journal.
+another `-InstallRoot`). Earlier versions stay. A newer installer points `Spanreed.lnk` and the `spanreed`
+command at the new version.
+
+The `spanreed` command is a small launcher, `<InstallRoot>\bin\spanreed.cmd`, that starts the installed version
+and returns at once. The installer adds `<InstallRoot>\bin` to the user PATH the first time (never the app
+folder, so the app's DLLs stay out of other programs' DLL search path). It edits the raw registry value, so the
+PATH keeps its type and any `%VARIABLE%` entries, and it tells Explorer about the change; a terminal window that
+was already open still needs to be reopened.
+
+Installation does not start Spanreed, elevate, add startup tasks, or touch a game folder: installing the addon
+into WoW is the app's "Install addon" button. To uninstall, close Spanreed, delete its version folders, the
+`bin` folder and the shortcut, and remove `<InstallRoot>\bin` from the user PATH (Settings, System, About,
+Advanced system settings, Environment Variables). Delete `%LOCALAPPDATA%\Spanreed` too if you don't want the
+journal.
