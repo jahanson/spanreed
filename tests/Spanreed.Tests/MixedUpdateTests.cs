@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Spanreed.Core.Sync;
@@ -7,7 +8,7 @@ using Spanreed.Core.Wow;
 
 internal static class MixedUpdateTests
 {
-    private enum Failure { Copy, Checksum, ReadToc, StalledBody }
+    private enum Failure { Copy, Checksum, ReadToc, StalledBody, OversizedSums }
 
     internal static async Task RunAsync(Action<string, bool> check, ReleaseHandler fixtures, ReleaseInfo app, ReleaseInfo addon)
     {
@@ -31,15 +32,32 @@ internal static class MixedUpdateTests
             var pair = new JsonArray(appEntry, addonEntry);
             var healthyListing = Encoding.UTF8.GetBytes(pair.ToJsonString());
             if (failure == Failure.Checksum) addonEntry["assets"]![0]!["digest"] = "sha256:" + new string('0', 64);
-            handler.Files[listing] = Encoding.UTF8.GetBytes(pair.ToJsonString());
             using var http = new HttpClient(handler);
             StalledStream? body = null;
+            ChunkedStream? sumsBody = null;
             if (failure == Failure.StalledBody)
             {
                 http.Timeout = TimeSpan.FromSeconds(1);
                 body = new StalledStream();
                 handler.ContentFor = url => url == addon.Payload!.Url.AbsoluteUri ? new StreamContent(body) : null;
             }
+            if (failure == Failure.OversizedSums)
+            {
+                var asset = addon.Payload!;
+                var sumsUrl = new Uri(asset.Url, "SHA256SUMS.txt").AbsoluteUri;
+                var assets = addonEntry["assets"]!.AsArray();
+                assets.Single(a => (string?)a!["name"] == asset.Name)!["digest"] = null;
+                assets.Add(new JsonObject { ["name"] = "SHA256SUMS.txt", ["browser_download_url"] = sumsUrl });
+                // Both responses begin with the correct checksum of the actual addon ZIP.
+                var checksum = Convert.ToHexStringLower(SHA256.HashData(handler.Files[asset.Url.AbsoluteUri]));
+                var firstLine = $"{checksum}  {asset.Name}\n";
+                handler.Files[sumsUrl] = Encoding.ASCII.GetBytes(firstLine);
+                var other = Convert.ToHexStringLower(SHA256.HashData(Array.Empty<byte>()));
+                var lines = Enumerable.Range(1, 850).Select(i => $"{other}  notes-{i:D3}.txt\n");
+                sumsBody = new ChunkedStream(Encoding.ASCII.GetBytes(firstLine + string.Concat(lines)));
+                handler.ContentFor = url => url == sumsUrl ? new StreamContent(sumsBody) : null;
+            }
+            handler.Files[listing] = Encoding.UTF8.GetBytes(pair.ToJsonString());
             var temp = Directory.CreateTempSubdirectory("spanreed-mixed-update-");
             try
             {
@@ -67,16 +85,27 @@ internal static class MixedUpdateTests
                 check($"mixed update: addon {failure} failure preserves the installed app and restart action",
                     result.RestartFolder == ready && File.ReadAllBytes(Path.Combine(ready, "Spanreed.exe")).SequenceEqual(appBytes)
                     && File.ReadAllText(previousExe) == "previous executable" && LauncherTests.StartsVersion(launcher, appVersion));
-                if (failure is Failure.Checksum or Failure.StalledBody)
+                if (failure is Failure.Checksum or Failure.StalledBody or Failure.OversizedSums)
                 {
-                    var message = failure == Failure.Checksum ? "Checksum mismatch" : "timed out";
+                    var message = failure switch
+                    {
+                        Failure.Checksum => "Checksum mismatch",
+                        Failure.StalledBody => "timed out",
+                        _ => "larger",
+                    };
+                    var cache = Path.Combine(paths.Root, "updates");
                     check($"mixed update: {failure} is reported once, cleans up the download and leaves both folders ready to retry",
-                        result.Errors is [var error] && error.Contains(message, StringComparison.Ordinal)
+                        result.Errors is [var error] && error.StartsWith($"Addon {addonVersion}: ", StringComparison.Ordinal)
+                        && error.Contains(message, StringComparison.Ordinal)
+                        && (failure != Failure.OversizedSums || error.Contains("SHA256SUMS.txt", StringComparison.Ordinal))
                         && (failure != Failure.StalledBody || body!.WaitedForRemainingBytes)
                         && result.UpdatedInstalls.Count == 0 && HasOldAddon(first) && HasOldAddon(second)
-                        && !Directory.EnumerateFileSystemEntries(Path.Combine(paths.Root, "updates")).Any());
+                        && (Directory.Exists(cache) ? !Directory.EnumerateFileSystemEntries(cache).Any() : failure == Failure.OversizedSums));
+                    if (failure == Failure.OversizedSums)
+                        check("mixed update: a checksum response without Content-Length is rejected before its remaining chunks are read",
+                            sumsBody is { BytesRead: > 64 * 1024, HasUnreadBytes: true });
                     handler.ContentFor = null;
-                    handler.Files[listing] = healthyListing;
+                    if (failure != Failure.OversizedSums) handler.Files[listing] = healthyListing;
                     var retry = await checkUpdates.RunAsync([first, second], layout, layout.Current, _ => AppUpdater.ExpectedPublisher, manual: true);
                     check($"mixed update: restoring the {failure} download installs both addons on retry",
                         retry.Errors.Count == 0 && retry.UpdatedInstalls.Count == 2 && retry.UpdatedInstalls.Contains(first)
@@ -112,6 +141,30 @@ internal static class MixedUpdateTests
             return File.ReadAllLines(Path.Combine(folder, "Spanreed.toc")).Contains("## Version: " + addonVersion)
                 && File.ReadAllBytes(Path.Combine(folder, "Spanreed.lua")).SequenceEqual(addonBytes);
         }
+    }
+
+    // An HTTP body with unknown length. Fixed-size chunks keep the end of this finite fixture
+    // observable even when HttpClient asks for a large buffer or buffers the response itself.
+    private sealed class ChunkedStream(byte[] body) : Stream
+    {
+        public int BytesRead { get; private set; }
+        public bool HasUnreadBytes => BytesRead < body.Length;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = Math.Min(Math.Min(count, 512), body.Length - BytesRead);
+            Array.Copy(body, BytesRead, buffer, offset, read);
+            BytesRead += read;
+            return read;
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class StalledStream : MemoryStream

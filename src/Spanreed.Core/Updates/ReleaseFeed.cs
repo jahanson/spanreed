@@ -40,6 +40,7 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
 {
     public const string DefaultRepository = "jahanson/spanreed";
     private const long MaxDownloadBytes = 512L * 1024 * 1024;
+    private const int MaxChecksumBytes = 64 * 1024;
 
     public string Repository { get; } = repository;
 
@@ -191,15 +192,31 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
         if (sums is null) return null;
         using var request = new HttpRequestMessage(HttpMethod.Get, sums.Url);
         AddUserAgent(request);
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        if (sums.Sha256 is { } expected)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(http.Timeout);
+        string text;
+        try
         {
-            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-            if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), expected, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"Checksum mismatch for {sums.Name}: the download is not the file {release.Tag} published.");
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            // Bound the actual body before hashing or decoding, including when the server omits Content-Length.
+            await response.Content.LoadIntoBufferAsync(MaxChecksumBytes, deadline.Token).ConfigureAwait(false);
+            if (sums.Sha256 is { } expected)
+            {
+                var bytes = await response.Content.ReadAsByteArrayAsync(deadline.Token).ConfigureAwait(false);
+                if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), expected, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Checksum mismatch for {sums.Name}: the download is not the file {release.Tag} published.");
+            }
+            text = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
         }
-        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            throw new InvalidDataException($"{sums.Name} is larger than allowed.", ex);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new HttpRequestException($"Download timed out for {sums.Name}.", ex);
+        }
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             // sha256sum format: "<hex>  <name>" (a "*" before the name marks binary mode).
