@@ -41,7 +41,8 @@ dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-resto
   during tests or demos. Use a demo game folder. Never attach to or touch a running WoW process.
 - SavedVariables and WTF folders from a real account are personal data: keep them out of git (see
   `.gitignore`) and out of test fixtures.
-- No tags, releases, signing or release-workflow changes without an explicit publication request from the
-  maintainer. A tag push is the publication trigger (see RELEASING.md and SIGNING.md).
+- No version bumps, releases, signing or release-workflow changes without an explicit publication request
+  from the maintainer. Merging a `Version.props` change into `main` publishes a signed release (see
+  RELEASING.md and SIGNING.md); never push `v*` tags by hand.
 - Work on a branch and open a pull request; don't push to `main` directly.
 - Use US English in code, docs and commit messages.

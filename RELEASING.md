@@ -9,30 +9,26 @@ may change the event format; patches are fixes.
 
 1. Change `Version.props` and `addon/Spanreed/Spanreed.toc` together, and add the matching `## [version]`
    section to CHANGELOG.md. The section must describe what was actually verified.
-2. Open a PR, let CI pass, and merge it into `main`.
-3. Only after publication is authorized, tag the merged commit and push that one annotated tag:
+2. Open a PR and let CI pass.
+3. Only after publication is authorized, merge it into `main`.
 
-```text
-git switch main
-git pull --ff-only
-git tag -a v0.1.0 -m "Spanreed 0.1.0"
-git push origin v0.1.0
-```
-
-The tag push is the publication trigger. Never tag a PR branch.
+Merging a `Version.props` change into `main` is the publication trigger: nobody pushes a tag. The workflow
+creates the `v<version>` tag on the tested commit when it publishes the signed release. A version that
+already has a tag is skipped, so re-running the workflow cannot release it twice. To retry a failed release,
+fix the cause on `main` and run the Release workflow from `main` (`workflow_dispatch`).
 
 ## Workflow
 
 `.github/workflows/release.yml` runs three jobs:
 
-1. **version** (Ubuntu): the tagged commit is in `origin/main`; the tag equals `v` + `Version.props`; the TOC
-   matches; CHANGELOG.md has a section for the version, which becomes the release notes.
+1. **version** (Ubuntu): the run is on `main`; `Version.props` is valid SemVer and has no `v<version>` tag yet;
+   the TOC matches; CHANGELOG.md has a section for the version, which becomes the release notes.
 2. **windows** (`release` environment, OIDC): locked restore, C# tests, self-contained win-x64 publish, then
    Azure Artifact Signing of `Spanreed.exe`, `Spanreed.dll` and `Spanreed.Core.dll` (SHA-256, RFC 3161
-   timestamp). It requires valid timestamped signatures from the expected publisher and the tagged version
+   timestamp). It requires valid timestamped signatures from the expected publisher and the source version
    in `Spanreed.dll`, then zips the app and the addon. See [SIGNING.md](SIGNING.md).
 3. **publish** (Ubuntu, the only job with `contents: write`): writes `SHA256SUMS.txt` after signing, creates a
-   draft release with all assets and then publishes it. A prerelease version is marked prerelease and does
+   draft release with all assets and then publishes it, which creates the tag. A prerelease version is marked prerelease and does
    not become Latest.
 
 Assets:
@@ -43,7 +39,7 @@ Assets:
 - `SHA256SUMS.txt`: SHA-256 of both zips.
 
 The workflow never overwrites a release or asset. If it fails after creating a draft, inspect the draft and
-the run's artifacts, then finish or delete only that draft before rerunning the same tag. Never move a tag.
+the run's artifacts, then finish or delete only that draft before rerunning from `main`. Never move a tag.
 
 CI (`ci.yml`) runs on pull requests and on `main`: the Lua addon test and version check on Ubuntu, and the
 locked restore, format check, C# tests and an unsigned publish on Windows. It has no signing identity.
