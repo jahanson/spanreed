@@ -1,0 +1,74 @@
+name: CI
+
+# A change touching only Markdown skips CI. Any other file in the change runs it in full.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  addon:
+    name: Addon (Lua 5.1) and version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version.props and the addon TOC agree
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
+          if ($version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
+              throw "Version.props holds '$version', which is not major.minor.patch[-prerelease]."
+          }
+          $toc = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
+          if ($toc -cne $version) { throw "Spanreed.toc says '$toc' but Version.props says '$version'." }
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.1
+      - name: Run the addon under a stubbed WoW API
+        run: lua5.1 tests/addon/addon_test.lua "$GITHUB_WORKSPACE"
+
+  windows:
+    name: Windows build, tests and unsigned package
+    runs-on: windows-2025
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # global.json pins the SDK; the .NET 10 runtime is needed to run the net10.0 test harness.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+          global-json-file: global.json
+      - run: dotnet restore Spanreed.slnx --locked-mode
+      - run: dotnet format Spanreed.slnx --no-restore --verify-no-changes
+      - run: dotnet build tests/Spanreed.Tests -c Release --no-restore
+      - run: dotnet run --project tests/Spanreed.Tests -c Release --no-build
+      - name: Publish the self-contained win-x64 app
+        run: dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-restore -o artifacts/publish
+      - name: Published app carries the source version
+        shell: pwsh
+        run: |
+          $expected = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
+          $reported = (Get-Item -LiteralPath artifacts/publish/Spanreed.dll).VersionInfo.ProductVersion
+          if ($reported.Split('+')[0] -cne $expected) { throw "Spanreed.dll reports '$reported', expected $expected." }
+          if (-not (Test-Path -LiteralPath artifacts/publish/addon/Spanreed/Spanreed.toc)) { throw 'The bundled addon is missing.' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spanreed-unsigned-win-x64-${{ github.sha }}
+          path: artifacts/publish/
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
+so each section must state what was actually verified.
+
+## [0.1.0] - Unreleased
+
+First walking skeleton. Not yet tagged or released.
+
+### Added
+
+- `Spanreed` addon for WoW Forever (TOC Interface 16001): records login, logout, money, zone, level, quest,
+  own-loot and death events into the `SpanreedDB` SavedVariables; `/spanreed sync` reloads the UI to save.
+- Spanreed.Core: Battle.net `product.db` install discovery with a registry fallback, a span-based
+  SavedVariables parser, a JSONL journal with an EDDN-style envelope, and an optional NDJSON upload endpoint.
+- `Spanreed_Link` generated addon that acknowledges the highest kept event, so the addon prunes it at next load.
+- Spanreed desktop app (WinUI 3, Windows App SDK 2.7.0, unpackaged, self-contained): install cards, addon
+  install, live file watcher, event feed.
+
+### Verification
+
+- Addon test (Lua 5.1, stubbed WoW API) and the C# harness pass on Linux and on Windows (kaladin).
+- The app was built and run on Windows against a demo game folder: the addon install stamped Interface 16001
+  and the live watcher showed a new event in about 2 seconds. The addon has not yet run in the real game.

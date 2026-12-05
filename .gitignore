@@ -1,4 +1,25 @@
+# .NET build, test and packaging output
 bin/
 obj/
-out/
-artifacts/
+/artifacts/
+/out/
+TestResults/
+*.trx
+
+# Game data copied out of a WoW install (SavedVariables, WTF folders) stays local
+/WTF/
+/SavedVariables/
+
+# Local environment, editor settings and OS metadata
+.env
+.env.*
+!.env.example
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.log
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,47 @@
+# AGENTS.md
+
+Spanreed is a WoW Forever addon plus a Windows desktop client that syncs the addon's SavedVariables after
+play. Read README.md for the design. This file holds the rules for working in the repository.
+
+## Commands
+
+The SDK is pinned exactly in `global.json` (`rollForward: disable`). The projects target .NET 10, so running
+the test harness also needs the .NET 10 runtime. From the repository root:
+
+```sh
+dotnet restore Spanreed.slnx --locked-mode
+dotnet build tests/Spanreed.Tests -c Release --no-restore
+dotnet run --project tests/Spanreed.Tests -c Release --no-build
+lua5.1 tests/addon/addon_test.lua .
+dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-restore -o artifacts/publish
+```
+
+`build.ps1` runs the tests and the publish in one step on Windows.
+
+- Warnings fail the build (`TreatWarningsAsErrors`). CI also runs `dotnet format --verify-no-changes`.
+- Both test projects are plain harnesses, not xUnit: `tests/Spanreed.Tests` (C#) and `tests/addon` (Lua 5.1
+  with a stubbed WoW API). A failure throws and names the scenario.
+- The WinUI app builds only for a platform (`-r win-x64 -p:Platform=x64` or ARM64), never AnyCPU.
+
+## Versions and dependencies
+
+- `Version.props` is the single version source. `addon/Spanreed/Spanreed.toc`'s `## Version:` must match it;
+  CI and the release workflow check this.
+- Restores are locked (`packages.lock.json` per project; `RestoreLockedMode` when `CI=true`). Bumping the SDK
+  or a package means refreshing every lock file in the same change, on Windows.
+- `NuGet.Config` clears other sources and maps every package ID to nuget.org. A new package needs a mapping
+  entry. Prefer in-box APIs: each dependency widens the supply chain.
+- Spanreed.Core stays trimming and Native AOT compatible: source-generated JSON, `[GeneratedRegex]`, no
+  reflection, ordinal string comparison (`InvariantGlobalization` is on).
+- Third-party GitHub Actions are pinned to full commit SHAs; keep them pinned and keep both workflows aligned.
+
+## Safety
+
+- Never install the addon into, or write to, a real game folder (`_forever_`, `_classic_era_`, `_retail_`)
+  during tests or demos. Use a demo game folder. Never attach to or touch a running WoW process.
+- SavedVariables and WTF folders from a real account are personal data: keep them out of git (see
+  `.gitignore`) and out of test fixtures.
+- No tags, releases, signing or release-workflow changes without an explicit publication request from the
+  maintainer. A tag push is the publication trigger (see RELEASING.md and SIGNING.md).
+- Work on a branch and open a pull request; don't push to `main` directly.
+- Use US English in code, docs and commit messages.
