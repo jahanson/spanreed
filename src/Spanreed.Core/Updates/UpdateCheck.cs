@@ -99,8 +99,10 @@ public sealed class UpdateCheck(ReleaseFeed feed, SyncEngine engine, string cach
         {
             try
             {
-                await engine.InstallAddonAsync(install, folder).ConfigureAwait(false);
-                updated.Add(install);
+                // Eligibility was checked before the download; another Spanreed process may have installed a
+                // newer addon since, so check again under the install lock and never replace it with an older one.
+                if (await engine.InstallAddonAsync(install, folder, () => AddonUpdater.NeedsUpdate(install, addon.Version)).ConfigureAwait(false))
+                    updated.Add(install);
             }
             catch (Exception ex) when (IsUpdateFailure(ex))
             {

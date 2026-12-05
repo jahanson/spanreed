@@ -32,20 +32,27 @@ public static partial class AddonFiles
     }
 
     /// <summary>Copies an addon folder (a checked release from the update cache) into the install and makes sure the link addon exists.</summary>
-    public static void Install(WowInstall install, string bundledAddonDir, IReadOnlyDictionary<string, long> acks,
-        IReadOnlyDictionary<string, long>? catalogAcks = null)
+    /// <param name="stillNeeded">
+    /// Asked once the install lock is held, before anything is written. Another Spanreed process may have
+    /// installed a newer addon since the caller decided to update; returning false leaves the install alone.
+    /// </param>
+    /// <returns>False when <paramref name="stillNeeded"/> declined the install.</returns>
+    public static bool Install(WowInstall install, string bundledAddonDir, IReadOnlyDictionary<string, long> acks,
+        IReadOnlyDictionary<string, long>? catalogAcks = null, Func<bool>? stillNeeded = null)
     {
         var tocName = AddonName + ".toc";
         var source = new DirectoryInfo(bundledAddonDir);
         var mainToc = Path.Combine(source.FullName, tocName);
         var target = Path.Combine(install.AddOnsPath, AddonName);
         using var transaction = new AddonInstallTransaction(install.AddOnsPath);
+        if (stillNeeded is not null && !stillNeeded()) return false;
         StageTree(source, target);
         var toc = StampInterface(File.ReadAllText(mainToc), install.InterfaceVersion);
         StageLink(transaction, install, acks, DateTimeOffset.UtcNow, catalogAcks, install.InterfaceVersion ?? InterfaceFromToc(toc) ?? "16001");
         // Publish the version only after all referenced files and acknowledgements are live.
         File.WriteAllText(transaction.Stage(Path.Combine(target, tocName)), toc);
         transaction.Commit();
+        return true;
 
         void StageTree(DirectoryInfo directory, string destination)
         {

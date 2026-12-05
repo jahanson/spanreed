@@ -572,6 +572,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         var secondAppZip = AppZip(typeof(SpanreedVersion).Assembly.Location);
         await AppInstallTests.RunAsync(Check, handler, appRelease, secondAppZip, Installer(SpanreedVersion.Value, Sha(secondAppZip)));
         await MixedUpdateTests.RunAsync(Check, handler, appRelease, good);
+        await AddonRaceTests.RunAsync(Check, handler, good);
         async Task<string?> Refusal(ReleaseInfo release, Func<string, string?> publisherOf)
         {
             try { await AppUpdater.InstallAsync(feed, release, layout!, publisherOf); }

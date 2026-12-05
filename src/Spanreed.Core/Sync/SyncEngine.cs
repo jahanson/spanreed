@@ -183,12 +183,14 @@ public sealed class SyncEngine : IDisposable
     /// Installs an addon folder (a checked release from the update cache) into a game folder. It runs under
     /// the same gate as ingestion, which writes the same Spanreed_Link files, and reads the acks there.
     /// </summary>
-    public async Task InstallAddonAsync(WowInstall install, string addonFolder, CancellationToken ct = default)
+    /// <param name="stillNeeded">Rechecked under the install lock; see <see cref="AddonFiles.Install"/>.</param>
+    /// <returns>False when <paramref name="stillNeeded"/> declined the install.</returns>
+    public async Task<bool> InstallAddonAsync(WowInstall install, string addonFolder, Func<bool>? stillNeeded = null, CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            AddonFiles.Install(install, addonFolder, AcksFor(install), CatalogAcksFor(install));
+            return AddonFiles.Install(install, addonFolder, AcksFor(install), CatalogAcksFor(install), stillNeeded);
         }
         finally
         {
