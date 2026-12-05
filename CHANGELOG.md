@@ -4,9 +4,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
 so each section must state what was actually verified.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-04
 
-First walking skeleton. Not yet tagged or released.
+First walking skeleton.
 
 ### Added
 
@@ -23,3 +23,6 @@ First walking skeleton. Not yet tagged or released.
 - Addon test (Lua 5.1, stubbed WoW API) and the C# harness pass on Linux and on Windows (kaladin).
 - The app was built and run on Windows against a demo game folder: the addon install stamped Interface 16001
   and the live watcher showed a new event in about 2 seconds. The addon has not yet run in the real game.
+- GitHub CI passed on Ubuntu (Lua addon test, version check) and Windows (locked restore, format check,
+  C# tests, self-contained publish).
+- This is the first signed release, so it is also the first end-to-end test of the signing workflow.
