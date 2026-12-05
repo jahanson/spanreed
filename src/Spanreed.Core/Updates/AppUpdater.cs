@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -29,9 +28,9 @@ public sealed record AppInstallLayout(string Root, SemVersion Current)
 
     public string VersionDirectory(SemVersion version) => Path.Combine(Root, "v" + version);
 
-    public bool IsCurrentReady() => HasLaunchFiles(VersionDirectory(Current), Current);
+    public bool IsCurrentReady() => AppPackageInventory.IsReady(VersionDirectory(Current), Current);
 
-    internal static bool IsLaunchFile(string name) => LaunchFiles.Contains(name, StringComparer.OrdinalIgnoreCase);
+    internal static bool IncludesLaunchFiles(Dictionary<string, string> inventory) => LaunchFiles.All(inventory.ContainsKey);
 
     internal static bool HasLaunchFiles(string directory, SemVersion version)
     {
@@ -46,24 +45,33 @@ public sealed record AppInstallLayout(string Root, SemVersion Current)
     internal static string? ReportedVersion(string directory) =>
         FileVersionInfo.GetVersionInfo(Path.Combine(directory, "Spanreed.dll")).ProductVersion?.Split('+')[0];
 
-    /// <summary>The newest installed version with its entry point and launch dependencies, prereleases included.</summary>
-    public SemVersion? NewestInstalled()
+    /// <summary>The newest version whose complete package still verifies, prereleases included.</summary>
+    public SemVersion? NewestInstalled() => NewestInstalled(newerThan: null, available: null);
+
+    /// <summary>Also checks the ZIP identity when the candidate matches the available app release.</summary>
+    public SemVersion? NewestInstalled(ReleaseInfo available) => NewestInstalled(newerThan: null, available);
+
+    private SemVersion? NewestInstalled(SemVersion? newerThan, ReleaseInfo? available)
     {
-        SemVersion? newest = null;
+        var candidates = new List<SemVersion>();
         foreach (var dir in Directory.EnumerateDirectories(Root, "v*"))
         {
             var name = Path.GetFileName(dir);
-            if (SemVersion.TryParse(name[1..], out var v) && name == "v" + v && (newest is null || v > newest.Value)
-                && HasLaunchFiles(dir, v))
-                newest = v;
+            if (SemVersion.TryParse(name[1..], out var version) && name == "v" + version && (newerThan is null || version > newerThan.Value))
+                candidates.Add(version);
         }
-        return newest;
+        foreach (var version in candidates.OrderDescending())
+        {
+            var digest = available?.Product == ReleaseProduct.App && available.Version == version ? available.Payload?.Sha256 : null;
+            if (AppPackageInventory.IsReady(VersionDirectory(version), version, digest)) return version;
+        }
+        return null;
     }
 
     /// <summary>Optional startup handoff. The current app can run even when its parent cannot be listed.</summary>
     public string? NewerForHandoff()
     {
-        try { return NewestInstalled() is { } newest && newest > Current ? VersionDirectory(newest) : null; }
+        try { return NewestInstalled(Current, available: null) is { } newest ? VersionDirectory(newest) : null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 }
@@ -89,8 +97,9 @@ public static partial class AppUpdater
         Func<string, string?> publisherOf, CancellationToken ct = default)
     {
         if (release.Product != ReleaseProduct.App) throw new ArgumentException("Not an app release.", nameof(release));
+        release = await feed.ResolvePayloadDigestAsync(release, ct).ConfigureAwait(false);
         var destination = layout.VersionDirectory(release.Version);
-        if (AppInstallLayout.HasLaunchFiles(destination, release.Version))
+        if (AppPackageInventory.IsReady(destination, release.Version, release.Payload?.Sha256))
         {
             ReconcileLauncher(layout);
             return destination;
@@ -108,6 +117,7 @@ public static partial class AppUpdater
             if (!string.Equals(stampedVersion, release.Version.ToString(), StringComparison.Ordinal))
                 throw new InvalidOperationException($"{InstallerName} in {release.Tag} is for version {stampedVersion ?? "none"}.");
             var payload = Path.Combine(stage, "payload");
+            AppPackageInventory inventory;
             // Keep the same read handle from verifying the signed digest through extraction.
             using (var archive = File.OpenRead(zip))
             {
@@ -115,7 +125,7 @@ public static partial class AppUpdater
                 if (!string.Equals(stampedSha256, zipSha256, StringComparison.Ordinal))
                     throw new InvalidOperationException($"The app zip in {release.Tag} is not the one its signed {InstallerName} names.");
                 archive.Position = 0;
-                ZipFile.ExtractToDirectory(archive, payload);
+                inventory = await AppPackageInventory.ExtractAsync(archive, payload, release.Version, zipSha256, ct).ConfigureAwait(false);
             }
             foreach (var name in SignedFiles)
             {
@@ -128,7 +138,10 @@ public static partial class AppUpdater
                 throw new InvalidOperationException($"Spanreed.dll in {release.Tag} reports {reported ?? "no version"}.");
             if (!AppInstallLayout.HasLaunchFiles(payload, release.Version))
                 throw new InvalidOperationException($"The app zip in {release.Tag} is missing files required to start Spanreed.");
-            Publish(layout, release.Version, payload);
+            if (inventory.MissingFiles(payload, allowPersonalFiles: false).Count != 0)
+                throw new InvalidDataException($"The staged app in {release.Tag} is incomplete.");
+            inventory.WriteNew(payload);
+            Publish(layout, release.Version, payload, inventory);
             return destination;
         }
         finally
@@ -138,7 +151,7 @@ public static partial class AppUpdater
     }
 
     // Only the final on-disk comparison, repair and publication are serialized across processes.
-    private static void Publish(AppInstallLayout layout, SemVersion version, string payload)
+    private static void Publish(AppInstallLayout layout, SemVersion version, string payload, AppPackageInventory inventory)
     {
         var destination = layout.VersionDirectory(version);
         WithInstallLock(layout.Root, () =>
@@ -148,7 +161,15 @@ public static partial class AppUpdater
             {
                 // A concurrent installer can have published this exact version. A partial copy can
                 // be repaired from the same verified package without replacing any existing file.
-                CompleteExisting(payload, destination);
+                var missing = inventory.MissingFiles(destination);
+                foreach (var relative in missing)
+                {
+                    var target = Path.Combine(destination, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Move(Path.Combine(payload, relative), target);
+                }
+                // The receipt commits the repair or adoption of an existing installation.
+                File.Move(Path.Combine(payload, AppPackageInventory.FileName), Path.Combine(destination, AppPackageInventory.FileName), overwrite: true);
             }
             WriteNewestLauncher(layout);
         });
@@ -164,42 +185,6 @@ public static partial class AppUpdater
         catch (AbandonedMutexException) { /* Recheck the files left by the previous owner. */ }
         try { operation(); }
         finally { mutex.ReleaseMutex(); }
-    }
-
-    private static void CompleteExisting(string payload, string destination)
-    {
-        void RejectLink(string path)
-        {
-            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException($"Cannot repair {destination} through a link: {path}.");
-        }
-
-        RejectLink(destination);
-        foreach (var directory in Directory.EnumerateDirectories(payload, "*", SearchOption.AllDirectories))
-        {
-            var target = Path.Combine(destination, Path.GetRelativePath(payload, directory));
-            if (Directory.Exists(target)) RejectLink(target);
-        }
-        var missing = new List<(string Source, string Target)>();
-        foreach (var source in Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories))
-        {
-            var target = Path.Combine(destination, Path.GetRelativePath(payload, source));
-            if (!File.Exists(target))
-            {
-                missing.Add((source, target));
-                continue;
-            }
-            RejectLink(target);
-            using var expected = File.OpenRead(source);
-            using var existing = File.OpenRead(target);
-            if (expected.Length != existing.Length || !SHA256.HashData(expected).AsSpan().SequenceEqual(SHA256.HashData(existing)))
-                throw new IOException($"{target} differs from the verified release. Move the damaged version folder aside and retry.");
-        }
-        foreach (var (source, target) in missing.OrderBy(file => AppInstallLayout.IsLaunchFile(Path.GetRelativePath(payload, file.Source))))
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Move(source, target);
-        }
     }
 
     private static (string? Version, string? Sha256) ReadSignedStamp(string installer, string tag, Func<string, string?> publisherOf)

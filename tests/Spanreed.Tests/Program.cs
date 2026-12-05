@@ -11,6 +11,10 @@ using Spanreed.Core.Updates;
 using Spanreed.Core.Wow;
 
 // Plain test harness (no framework), same shape as WowLive's: dotnet run --project tests/Spanreed.Tests
+// The installer test runs the desktop reader on a folder created by the PowerShell bootstrap.
+if (args is ["--check-installed-app", var versionFolder])
+    return AppInstallLayout.Detect(versionFolder)?.IsCurrentReady() == true ? 0 : 1;
+
 var failures = 0;
 void Check(string name, bool ok)
 {
@@ -331,6 +335,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
             File.WriteAllText(Path.Combine(src.FullName, "Spanreed.exe"), "exe");
             File.Copy(entryAssembly, Path.Combine(src.FullName, "Spanreed.dll"));
             File.WriteAllText(Path.Combine(src.FullName, "Spanreed.Core.dll"), "core");
+            File.WriteAllText(Path.Combine(src.CreateSubdirectory("Resources").FullName, "catalog.txt"), "packaged resource");
             foreach (var file in new[] { "Spanreed.deps.json", "Spanreed.runtimeconfig.json", "Spanreed.pri",
                 "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll",
                 "Microsoft.ui.xaml.dll", "Microsoft.WinUI.dll", "WinRT.Runtime.dll", "Microsoft.WindowsAppRuntime.dll" })
@@ -430,6 +435,87 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         var repaired = await AddonUpdater.FetchAsync(feed, good, cache);
         Check("addon update: restore a missing cached file even when the TOC matches",
             File.ReadAllBytes(Path.Combine(repaired, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8));
+        File.WriteAllBytes(cachedLua, "-- edit\n"u8.ToArray());
+        before = handler.Requests;
+        var addonUrl = good.Payload!.Url.AbsoluteUri;
+        handler.Files[addonUrl] = "incomplete response"u8.ToArray();
+        string? repairError = null;
+        try { await AddonUpdater.FetchAsync(feed, good, cache); }
+        catch (InvalidOperationException e) { repairError = e.Message; }
+        finally { handler.Files[addonUrl] = addonGood; }
+        Check("addon update: a corrupt cache does not mask a checksum failure on the replacement download",
+            handler.Requests == before + 1 && repairError?.Contains("Checksum mismatch", StringComparison.Ordinal) == true);
+        before = handler.Requests;
+        var refreshed = await AddonUpdater.FetchAsync(feed, good, cache);
+        Check("addon update: same-length Lua corruption causes a verified download and restores the release bytes",
+            handler.Requests == before + 1 && File.ReadAllBytes(Path.Combine(refreshed, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8));
+        before = handler.Requests;
+        var reused = await AddonUpdater.FetchAsync(feed, good, cache);
+        Check("addon update: a repaired cache is reusable without downloading again",
+            handler.Requests == before && File.ReadAllBytes(Path.Combine(reused, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8));
+
+        // A pre-upgrade cache has a correct size-only inventory, including for the altered Lua.
+        // Its existing bytes must not become the baseline for the new per-file hashes.
+        var legacyCache = Path.Combine(temp.FullName, "legacy-cache");
+        var legacyVersion = Path.Combine(legacyCache, "addon-0.2.1");
+        var legacyAddon = Directory.CreateDirectory(Path.Combine(legacyVersion, "Spanreed")).FullName;
+        var legacyToc = "## Interface: 16001\n## Version: 0.2.1\nSpanreed.lua\n"u8.ToArray();
+        File.WriteAllBytes(Path.Combine(legacyAddon, "Spanreed.toc"), legacyToc);
+        File.WriteAllBytes(Path.Combine(legacyAddon, "Spanreed.lua"), "-- edit\n"u8.ToArray());
+        File.WriteAllText(Path.Combine(legacyVersion, "contents.txt"), $"8 Spanreed.lua\n{legacyToc.Length} Spanreed.toc");
+        before = handler.Requests;
+        var migrated = await AddonUpdater.FetchAsync(feed, good, legacyCache);
+        Check("addon update: migration downloads the checked archive before trusting a legacy size-only cache",
+            handler.Requests == before + 1 && File.ReadAllBytes(Path.Combine(migrated, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8)
+            && File.ReadAllBytes(Path.Combine(legacyAddon, "Spanreed.lua")).AsSpan().SequenceEqual("-- edit\n"u8));
+
+        var sumsUrl = new Uri(good.Payload!.Url, "SHA256SUMS.txt");
+        var sumsAsset = new ReleaseAsset("SHA256SUMS.txt", sumsUrl, 0, null);
+        var usingSums = good with { Assets = [good.Payload with { Sha256 = null }, sumsAsset] };
+        var notHex = new string('g', 64);
+        handler.Files[sumsUrl.AbsoluteUri] = Encoding.ASCII.GetBytes($"{notHex}  {good.Payload.Name}\n");
+        var invalidAsset = good with { Assets = [good.Payload with { Sha256 = notHex }] };
+        var malformedCache = Path.Combine(temp.FullName, "invalid-digests");
+        foreach (var (candidate, source) in new[] { (invalidAsset, "GitHub"), (usingSums, "SHA256SUMS.txt") })
+        {
+            bool invalid = false;
+            try { await AddonUpdater.FetchAsync(feed, candidate, malformedCache); }
+            catch (Exception ex) when (UpdateCheck.IsUpdateFailure(ex)) { invalid = ex is InvalidDataException; }
+            Check($"addon update: a non-hex digest from {source} cannot name a cache folder", invalid && !Directory.Exists(malformedCache));
+        }
+
+        // An asset can change under the same tag. Resolve SHA256SUMS.txt and keep both callers' folders usable.
+        using var replacement = new MemoryStream();
+        using (var zip = new ZipArchive(replacement, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, contents) in new[] { ("Spanreed.toc", Encoding.UTF8.GetString(legacyToc)), ("Spanreed.lua", "-- next\n"),
+                ("One/Unit #1.lua", "-- one\n"), ("Two/Unit #1.lua", "-- two\n") })
+            {
+                using var writer = new StreamWriter(zip.CreateEntry("Spanreed/" + name).Open());
+                writer.Write(contents);
+            }
+        }
+        var newZip = replacement.ToArray();
+        handler.Files[sumsUrl.AbsoluteUri] = Encoding.ASCII.GetBytes($"{Sha(newZip).ToUpperInvariant()}  {good.Payload.Name}\n");
+        handler.Files[addonUrl] = newZip;
+        try
+        {
+            var replaced = await AddonUpdater.FetchAsync(feed, usingSums, cache);
+            Check("addon update: a replacement at the same version gets a separate verified folder",
+                replaced != folder && File.ReadAllBytes(Path.Combine(replaced, "Spanreed.lua")).AsSpan().SequenceEqual("-- next\n"u8)
+                && File.ReadAllBytes(cachedLua).AsSpan().SequenceEqual("-- test\n"u8));
+            var moduleCache = Path.Combine(temp.FullName, "module-cache");
+            var modules = await AddonUpdater.FetchAsync(feed, usingSums, moduleCache);
+            var firstModule = Path.Combine(modules, "One", "Unit #1.lua");
+            var secondModule = Path.Combine(modules, "Two", "Unit #1.lua");
+            File.WriteAllText(firstModule, "-- two\n");
+            File.WriteAllText(secondModule, "-- one\n");
+            var restored = await AddonUpdater.FetchAsync(feed, usingSums, moduleCache);
+            Check("addon update: equal-sized modules with the same name are checked at their own relative paths",
+                File.ReadAllText(Path.Combine(restored, "One", "Unit #1.lua")) == "-- one\n"
+                && File.ReadAllText(Path.Combine(restored, "Two", "Unit #1.lua")) == "-- two\n");
+        }
+        finally { handler.Files[addonUrl] = addonGood; }
         var extra = releases.Single(r => r.Tag == "addon-v0.2.2");
         string? refused = null;
         try { await AddonUpdater.FetchAsync(feed, extra, cache); } catch (InvalidOperationException e) { refused = e.Message; }
@@ -439,13 +525,14 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         // Another fetch of the same version publishes the folder while this one downloads; its caller may be
         // copying from it, so this fetch must reuse it and not delete it.
         var raceCache = Path.Combine(temp.FullName, "race-cache");
-        var raceFolder = Path.Combine(raceCache, "addon-0.2.1", "Spanreed");
-        var marker = Path.Combine(Path.GetDirectoryName(raceFolder)!, "copying.txt");
+        string? raceFolder = null;
+        string? marker = null;
         handler.BeforeResponse = url =>
         {
             if (!url.EndsWith("spanreed-addon-0.2.1.zip", StringComparison.Ordinal)) return;
             handler.BeforeResponse = null;
-            AddonUpdater.FetchAsync(feed, good, raceCache).GetAwaiter().GetResult();
+            raceFolder = AddonUpdater.FetchAsync(feed, good, raceCache).GetAwaiter().GetResult();
+            marker = Path.Combine(Path.GetDirectoryName(raceFolder)!, "copying.txt");
             File.WriteAllText(marker, "in use");
         };
         var raced = await AddonUpdater.FetchAsync(feed, good, raceCache);
@@ -550,6 +637,43 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         Check("app update: the newest installed version is the new one", layout!.NewestInstalled() == appVersion);
         Check("app update: the spanreed command now starts the new version",
             LauncherTests.StartsVersion(Path.Combine(installRoot, "bin", "spanreed.cmd"), appVersion.ToString()));
+        var currentLayout = new AppInstallLayout(installRoot, appVersion);
+        var resource = Path.Combine(installed, "Spanreed.pri");
+        File.Delete(resource);
+        using (var engine = new SyncEngine(new SpanreedPaths(Path.Combine(temp.FullName, "current-app-state"))))
+        {
+            var update = new UpdateCheck(feed, engine, cache);
+            var repairedCurrent = await update.RunAsync([], currentLayout, appVersion, _ => "Joseph Hanson", manual: true);
+            Check("app check: repairs a missing file even when the installed version equals the release",
+                repairedCurrent.Errors.Count == 0 && repairedCurrent.RestartFolder is null && File.Exists(resource)
+                && File.ReadAllText(resource) == "Spanreed.pri");
+            const string Listing = Api + "?per_page=100&page=1";
+            var originalListing = handler.Files[Listing];
+            var tag = $"app-v{appVersion}";
+            var zipName = $"spanreed-{appVersion}-win-x64.zip";
+            var changedDigest = new string('0', 64);
+            var replacementSums = Encoding.ASCII.GetBytes($"{changedDigest}  {zipName}\n");
+            handler.Files[Base + tag + "/SHA256SUMS.txt"] = replacementSums;
+            try
+            {
+                foreach (var source in new[] { "GitHub", "SHA256SUMS.txt" })
+                {
+                    var changedAsset = Asset(tag, zipName, appZip, source == "GitHub" ? "sha256:" + changedDigest : "none");
+                    var changedEntry = Release(tag, false, changedAsset, Asset(tag, "SHA256SUMS.txt", replacementSums), Asset(tag, "Install-Spanreed.ps1", installerGood));
+                    handler.Files[Listing] = Encoding.UTF8.GetBytes("[" + changedEntry + "]");
+                    var changedRelease = await update.RunAsync([], currentLayout, appVersion, _ => "Joseph Hanson", manual: true);
+                    Check($"app check: a different {source} digest for the same version requires a verified download",
+                        changedRelease.Errors is [var mismatchError] && mismatchError.Contains("Checksum mismatch", StringComparison.Ordinal)
+                        && changedRelease.RestartFolder is null && File.ReadAllText(resource) == "Spanreed.pri");
+                }
+            }
+            finally { handler.Files[Listing] = originalListing; }
+            File.WriteAllText(resource, "altered data");
+            var conflict = await update.RunAsync([], currentLayout, appVersion, _ => "Joseph Hanson", manual: true);
+            Check("app check: diagnoses conflicting current-version bytes and keeps them for recovery",
+                conflict.Errors is [var reason] && reason.Contains(resource, StringComparison.Ordinal) && conflict.RestartFolder is null
+                && File.ReadAllText(resource) == "altered data");
+        }
         var fromSums = releases.Single(r => r.Tag == "app-v0.0.9");
         string? wrongVersion = null;
         try { await AppUpdater.InstallAsync(feed, fromSums, layout, _ => AppUpdater.ExpectedPublisher); } catch (InvalidOperationException e) { wrongVersion = e.Message; }
@@ -561,6 +685,25 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         await feed.DownloadPayloadAsync(fromSums, downloaded);
         Check("download: a missing API digest uses the named file's SHA256SUMS entry", File.ReadAllBytes(downloaded).SequenceEqual(appZip));
         File.Delete(downloaded);
+
+        var publishedSums = handler.Files[SumsUrl];
+        var sumsWithDigest = fromSums.Asset("SHA256SUMS.txt")! with { Sha256 = Sha(publishedSums) };
+        var withSumsDigest = fromSums with { Assets = [fromSums.Payload!, sumsWithDigest] };
+        await feed.DownloadPayloadAsync(withSumsDigest, downloaded);
+        Check("download: accepts SHA256SUMS bytes matching their published digest", File.ReadAllBytes(downloaded).SequenceEqual(appZip));
+        File.Delete(downloaded);
+
+        // The ZIP's checksum still matches. Only the checksum file's own digest can detect its changed bytes.
+        handler.Files[SumsUrl] = [.. publishedSums, (byte)'\n'];
+        var rejectedDownload = Path.Combine(temp.FullName, "changed-sums.zip");
+        before = handler.Requests;
+        string? changedSums = null;
+        try { await feed.DownloadPayloadAsync(withSumsDigest, rejectedDownload); }
+        catch (InvalidOperationException e) { changedSums = e.Message; }
+        Check("download: rejects changed SHA256SUMS bytes before fetching the ZIP",
+            changedSums?.Contains("Checksum mismatch for SHA256SUMS.txt", StringComparison.Ordinal) == true
+            && handler.Requests == before + 1 && !File.Exists(rejectedDownload));
+
         handler.Files[SumsUrl] = Encoding.ASCII.GetBytes($"{Sha(addonGood)}  spanreed-0.0.9-win-x64.zip\n");
         string? badSum = null;
         try { await feed.DownloadPayloadAsync(fromSums, downloaded); }

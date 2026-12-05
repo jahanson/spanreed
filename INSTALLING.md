@@ -25,8 +25,10 @@ releases, updates the addon in every game folder that has it, and installs a new
 (only when the release's signed installer names the zip's SHA-256). The new version starts the next time you open Spanreed, or
 right away from the notice's "Restart now". The Start Menu shortcut keeps naming the folder the installer
 created; that version hands off to the newest one. Turn off automatic checks under Updates in the app.
-If an addon update fails, the notice identifies the problem. Other game folders and the desktop app can
-still update. After fixing the affected folder, use **Check for updates** to retry.
+Before copying a cached addon into a game folder, Spanreed checks each file's SHA-256. If the cached
+files have changed, it downloads and verifies the release again. If an addon update fails, the notice
+identifies the problem. Other game folders and the desktop app can still update. After fixing the
+affected folder, use **Check for updates** to retry.
 
 To look before installing:
 
@@ -64,6 +66,11 @@ installer never touches.
    every file in the zip, including the unsigned JSON and resource files.
 3. Valid, timestamped `Joseph Hanson` signatures on `Spanreed.exe`, `Spanreed.dll` and `Spanreed.Core.dll`,
    and the release version in `Spanreed.dll`. It never runs the app to check.
+
+The installer and desktop updater save a list of the verified package files and their SHA-256 hashes in
+`.spanreed-package.sha256` inside the version folder. Before handing off or restarting, Spanreed checks the
+candidate against that list. **Check for updates** can restore missing files, including in the current
+version. If a file conflicts with the release, the notice identifies it and leaves it in place for recovery.
 
 There is no flag to skip a check. Any failure stops before anything is moved and keeps the downloads in the
 `.install-*` staging folder under the install root for diagnosis.

@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using Spanreed.Core;
 using Spanreed.Core.Updates;
 
@@ -21,6 +22,7 @@ internal static class AppInstallTests
             check("handoff: an unavailable parent does not prevent startup",
                 new AppInstallLayout(Path.Combine(root.FullName, "unavailable"), layout.Current).NewerForHandoff() is null);
             if (OperatingSystem.IsWindows()) CheckDeniedList(check, root);
+            await CheckReservedReceiptName(check, root, app.Version);
 
             var alternate = RegisterSecondApp(fixtures, secondZip, secondInstaller);
             using var firstHttp = FixtureClient(fixtures);
@@ -34,6 +36,8 @@ internal static class AppInstallTests
             var restarted = new AppInstallLayout(root.FullName, app.Version);
             check("handoff: the current complete version is ready and does not hand off to itself",
                 restarted.IsCurrentReady() && restarted.NewerForHandoff() is null);
+            await CheckSidecarIdentity(check, app, fixtures.Files[app.Payload!.Url.ToString()], layout, next);
+            await CheckPackageInventory(check, fast, app, fixtures.Files[app.Payload!.Url.ToString()], layout, next);
 
             var sharedRoot = root.CreateSubdirectory("two-versions");
             var shared = new AppInstallLayout(sharedRoot.FullName, layout.Current);
@@ -52,6 +56,12 @@ internal static class AppInstallTests
                 slowResult == Path.Combine(sharedRoot.FullName, "v" + older.Version) && EntryVersion(slowResult) == older.Version.ToString()
                 && fastResult == Path.Combine(sharedRoot.FullName, "v" + newer.Version) && EntryVersion(fastResult) == newer.Version.ToString()
                 && shared.NewerForHandoff() == fastResult && LauncherTests.StartsVersion(sharedLauncher, newer.Version.ToString()));
+            if (OperatingSystem.IsWindows())
+            {
+                using var busy = File.Open(Path.Combine(fastResult, "hostpolicy.dll"), FileMode.Open, FileAccess.Read, FileShare.None);
+                check("handoff: an unreadable newest dependency still permits the healthy older candidate",
+                    shared.NewerForHandoff() == slowResult);
+            }
 
             var dll = Path.Combine(next, "Spanreed.dll");
             File.Delete(dll);
@@ -78,6 +88,109 @@ internal static class AppInstallTests
                 error?.Contains(core, StringComparison.Ordinal) == true && layout.NewerForHandoff() is null && File.ReadAllBytes(core).SequenceEqual(conflict));
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    private static async Task CheckSidecarIdentity(Action<string, bool> check, ReleaseInfo app, byte[] zip, AppInstallLayout layout, string next)
+    {
+        var payload = app.Payload! with { Sha256 = null };
+        var sums = new ReleaseAsset("SHA256SUMS.txt", new Uri(payload.Url, "SHA256SUMS.txt"), 0, null);
+        var candidate = app with { Assets = [payload, sums] };
+        var requests = new List<string>();
+        var handler = new ReleaseHandler { BeforeResponse = requests.Add };
+        using var http = new HttpClient(handler);
+        var feed = new ReleaseFeed(http);
+        handler.Files[sums.Url.ToString()] = Encoding.ASCII.GetBytes($"{Convert.ToHexStringLower(SHA256.HashData(zip))}  {payload.Name}\n");
+        var existing = await AppUpdater.InstallAsync(feed, candidate, layout, _ => null);
+        check("app update: a matching sidecar verifies an existing version without downloading it again",
+            existing == next && requests.SequenceEqual([sums.Url.ToString()]));
+
+        requests.Clear();
+        handler.Files[sums.Url.ToString()] = Encoding.ASCII.GetBytes($"{new string('0', 64)}  {payload.Name}\n");
+        handler.Files[payload.Url.ToString()] = zip;
+        string? error = null;
+        try { await AppUpdater.InstallAsync(feed, candidate, layout, _ => null); }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        check("app update: a changed sidecar for the same version forces verification of the downloaded ZIP",
+            error?.Contains($"Checksum mismatch for {payload.Name}", StringComparison.Ordinal) == true
+            && requests.SequenceEqual([sums.Url.ToString(), payload.Url.ToString()]) && layout.NewerForHandoff() == next);
+    }
+
+    private static async Task CheckReservedReceiptName(Action<string, bool> check, DirectoryInfo temp, SemVersion version)
+    {
+        using var zip = new MemoryStream();
+        using (var archive = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
+        using (var writer = new StreamWriter(archive.CreateEntry(".Spanreed-Package.SHA256").Open()))
+            writer.Write("ordinary fixture text");
+        var digest = Convert.ToHexStringLower(SHA256.HashData(zip.ToArray()));
+        zip.Position = 0;
+        var stage = temp.CreateSubdirectory("reserved-name");
+        bool rejected = false;
+        try { await AppPackageInventory.ExtractAsync(zip, stage.FullName, version, digest, CancellationToken.None); }
+        catch (InvalidDataException) { rejected = true; }
+        check("app inventory: the package cannot supply its own receipt under alternate casing",
+            rejected && !stage.EnumerateFileSystemInfos().Any());
+    }
+
+    private static async Task CheckPackageInventory(Action<string, bool> check, ReleaseFeed feed, ReleaseInfo app, byte[] zip, AppInstallLayout layout, string next)
+    {
+        var installed = new AppInstallLayout(layout.Root, app.Version);
+        var dependency = Path.Combine(next, "hostpolicy.dll");
+        var original = File.ReadAllBytes(dependency);
+        var changed = (byte[])original.Clone();
+        changed[0] ^= 1;
+        File.WriteAllBytes(dependency, changed);
+        check("app inventory: a same-length change to a launch dependency prevents selection",
+            !installed.IsCurrentReady() && layout.NewerForHandoff() is null);
+        File.WriteAllBytes(dependency, original);
+        var catalog = Path.Combine(next, "Resources", "catalog.txt");
+        File.Delete(catalog);
+        check("app inventory: a missing packaged resource prevents selection",
+            !installed.IsCurrentReady() && layout.NewerForHandoff() is null);
+        await AppUpdater.InstallAsync(feed, app, layout, _ => AppUpdater.ExpectedPublisher);
+        check("app inventory: a checked package restores the exact missing resource",
+            File.Exists(catalog) && File.ReadAllText(catalog) == "packaged resource" && installed.IsCurrentReady());
+
+        var receipt = Path.Combine(next, ".spanreed-package.sha256");
+        File.Delete(receipt);
+        check("app inventory: a complete legacy directory needs archive verification before handoff", layout.NewerForHandoff() is null);
+        await AppUpdater.InstallAsync(feed, app, layout, _ => AppUpdater.ExpectedPublisher);
+        check("app inventory: a verified legacy directory gains a receipt and is selectable",
+            File.Exists(receipt) && layout.NewerForHandoff() == next);
+        if (!File.Exists(receipt)) return;
+        var intact = File.ReadAllBytes(receipt);
+        var lines = File.ReadAllLines(receipt);
+        var rows = lines.Skip(1).ToList();
+        using var sourceZip = new ZipArchive(new MemoryStream(zip));
+        var expectedRows = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in sourceZip.Entries.Where(e => e.Name.Length != 0))
+        {
+            using var contents = entry.Open();
+            expectedRows.Add($"{Convert.ToHexStringLower(SHA256.HashData(contents))}  {entry.FullName}");
+        }
+        check("app inventory: each packaged file is recorded with its original SHA-256",
+            rows.Count == expectedRows.Count && expectedRows.SetEquals(rows));
+        var resourceRow = rows.Single(r => r.EndsWith("  Resources/catalog.txt", StringComparison.Ordinal));
+        rows.Add(resourceRow.Replace("catalog.txt", "Catalog.txt", StringComparison.Ordinal));
+        var header = lines[0].Split('\t');
+        var duplicateBody = string.Join('\n', rows) + "\n";
+        header[2] = rows.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        header[4] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(duplicateBody)));
+        File.WriteAllText(receipt, string.Join('\t', header) + "\n" + duplicateBody);
+        check("app inventory: duplicate paths differing only in case cannot authorize a restart", !installed.IsCurrentReady());
+        File.WriteAllBytes(receipt, intact[..^10]);
+        check("app inventory: a truncated receipt cannot authorize a restart", !installed.IsCurrentReady());
+        await AppUpdater.InstallAsync(feed, app, layout, _ => AppUpdater.ExpectedPublisher);
+        check("app inventory: rechecking a malformed receipt republishes the complete inventory",
+            File.ReadAllBytes(receipt).SequenceEqual(intact) && installed.IsCurrentReady());
+
+        var extra = Path.Combine(next, "unlisted.dll");
+        File.WriteAllText(extra, "inert fixture");
+        string? error = null;
+        try { await AppUpdater.InstallAsync(feed, app, layout, _ => AppUpdater.ExpectedPublisher); }
+        catch (IOException ex) { error = ex.Message; }
+        check("app inventory: an unlisted loadable file is diagnosed and preserved",
+            error?.Contains("unlisted.dll", StringComparison.Ordinal) == true && !installed.IsCurrentReady() && File.ReadAllText(extra) == "inert fixture");
+        File.Delete(extra);
     }
 
     private static string? EntryVersion(string folder)

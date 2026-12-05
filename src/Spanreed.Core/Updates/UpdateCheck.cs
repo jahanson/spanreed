@@ -39,11 +39,13 @@ public sealed class UpdateCheck(ReleaseFeed feed, SyncEngine engine, string cach
         {
             try
             {
+                if (layout is not null)
+                    app = await feed.ResolvePayloadDigestAsync(app).ConfigureAwait(false);
                 if (app.Version > running && layout is null)
                 {
                     notes.Add($"Spanreed {app.Version} is out ({app.Page}). This copy wasn't installed by Install-Spanreed.ps1, so it can't update itself.");
                 }
-                else if (layout is not null && layout.NewestInstalled() is { } newest && newest >= app.Version)
+                else if (layout is not null && layout.NewestInstalled(app) is { } newest && newest >= app.Version)
                 {
                     if (newest > running)
                     {
@@ -54,10 +56,18 @@ public sealed class UpdateCheck(ReleaseFeed feed, SyncEngine engine, string cach
                     // The version directory may have been committed before a locked launcher could be replaced.
                     AppUpdater.ReconcileLauncher(layout);
                 }
-                else if (layout is not null && app.Version > running)
+                else if (layout is not null && app.Version >= running)
                 {
-                    readyFolder = await AppUpdater.InstallAsync(feed, app, layout, publisherOf).ConfigureAwait(false);
-                    notes.Add($"Spanreed {app.Version} is installed and starts the next time you open Spanreed.");
+                    var installed = await AppUpdater.InstallAsync(feed, app, layout, publisherOf).ConfigureAwait(false);
+                    if (app.Version > running)
+                    {
+                        readyFolder = installed;
+                        notes.Add($"Spanreed {app.Version} is installed and starts the next time you open Spanreed.");
+                    }
+                    else
+                    {
+                        notes.Add($"Verified the installed files for Spanreed {app.Version} against the release.");
+                    }
                 }
             }
             catch (Exception ex) when (IsUpdateFailure(ex))

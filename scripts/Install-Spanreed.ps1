@@ -96,6 +96,88 @@ function Assert-SignedByPublisher {
     if ($signer -cne $expectedPublisher) { throw "Unexpected publisher for ${Name}: $signer" }
 }
 
+# The ZIP authenticated by this installer's signature defines the paths and their expected bytes.
+# Record them for the app's offline readiness check before the staged payload is promoted.
+function Expand-VerifiedPackage {
+    param([string]$Zip, [string]$Payload, [string]$Version, [string]$ExpectedHash)
+    $inventoryName = '.spanreed-package.sha256'
+    $hashes = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $paths = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $rows = [Collections.Generic.List[string]]::new()
+    $stream = [IO.File]::OpenRead($Zip)
+    try {
+        $zipHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
+        if ($zipHash -cne $ExpectedHash) { throw "Checksum mismatch: $Zip is not the file this installer was signed for." }
+        $stream.Position = 0
+        $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read, $true)
+        try {
+            foreach ($entry in $archive.Entries) {
+                $name = $entry.FullName
+                $isDirectory = $name.EndsWith('/', [StringComparison]::Ordinal)
+                if ($isDirectory) { $name = $name.Substring(0, $name.Length - 1) }
+                $parts = $name.Split('/')
+                $unixType = ($entry.ExternalAttributes -shr 16) -band 0xf000
+                $expectedType = if ($isDirectory) { 0x4000 } else { 0x8000 }
+                if ([string]::Equals($parts[0], $inventoryName, [StringComparison]::OrdinalIgnoreCase) -or ($entry.ExternalAttributes -band 0x400) -ne 0 -or
+                    ($unixType -ne 0 -and $unixType -ne $expectedType)) { throw "Reserved or unsupported package entry: $name" }
+                $prefix = ''
+                for ($i = 0; $i -lt $parts.Length; $i++) {
+                    $part = $parts[$i]
+                    $device = $part.Split('.')[0].TrimEnd(' ')
+                    if ($part.Length -eq 0 -or $part -match '[\p{Cc}<>:"\\|?*]|[. ]$' -or
+                        $device -match '^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3])$') {
+                        throw "Invalid Windows package path: $name"
+                    }
+                    $prefix = if ($i -eq 0) { $part } else { "$prefix/$part" }
+                    $folder = $isDirectory -or $i -lt $parts.Length - 1
+                    $spelling = if ($folder) { "$prefix/" } else { $prefix }
+                    if ($paths.ContainsKey($prefix) -and (-not $folder -or -not [string]::Equals($paths[$prefix], $spelling, [StringComparison]::Ordinal))) {
+                        throw "Conflicting package paths: $name"
+                    }
+                    $paths[$prefix] = $spelling
+                }
+                if ($isDirectory) {
+                    if ($entry.Length -ne 0) { throw "Package directory entry contains data: $name" }
+                    continue
+                }
+                $inputStream = $entry.Open()
+                try { $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputStream)).ToLowerInvariant() }
+                finally { $inputStream.Dispose() }
+                $hashes.Add($name, $digest)
+                $rows.Add("$digest  $name")
+            }
+            [IO.Compression.ZipFileExtensions]::ExtractToDirectory($archive, $Payload)
+        }
+        finally { $archive.Dispose() }
+    }
+    finally { $stream.Dispose() }
+
+    $verifiedFiles = 0
+    foreach ($item in Get-ChildItem -LiteralPath $Payload -Force -Recurse) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link in staged package: $($item.FullName)" }
+        if ($item.PSIsContainer) { continue }
+        $relative = [IO.Path]::GetRelativePath($Payload, $item.FullName).Replace('\', '/')
+        if (-not $hashes.ContainsKey($relative) -or (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ine $hashes[$relative]) {
+            throw "Staged package file differs from the verified ZIP: $relative"
+        }
+        $verifiedFiles++
+    }
+    if ($verifiedFiles -ne $rows.Count) { throw 'The staged package is missing files from the verified ZIP.' }
+    foreach ($required in 'Spanreed.exe', 'Spanreed.dll', 'Spanreed.Core.dll', 'Spanreed.deps.json', 'Spanreed.runtimeconfig.json',
+        'Spanreed.pri', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'System.Private.CoreLib.dll', 'Microsoft.ui.xaml.dll',
+        'Microsoft.WinUI.dll', 'WinRT.Runtime.dll', 'Microsoft.WindowsAppRuntime.dll') {
+        if (-not $hashes.ContainsKey($required) -or [IO.FileInfo]::new((Join-Path $Payload $required)).Length -le 0) {
+            throw "Missing or empty launch file in the verified ZIP: $required"
+        }
+    }
+    $rows.Sort([StringComparer]::Ordinal)
+    $body = ($rows -join "`n") + "`n"
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $bodyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($body))).ToLowerInvariant()
+    $count = $rows.Count.ToString([CultureInfo]::InvariantCulture)
+    return "Spanreed-Inventory-v1`t$Version`t$count`t$zipHash`t$bodyHash`n$body"
+}
+
 # The zip hash above is only trustworthy while this file's own signature is intact.
 if ([string]::IsNullOrEmpty($PSCommandPath)) { throw 'Run the downloaded Install-Spanreed.ps1 file directly.' }
 Assert-SignedByPublisher -Path $PSCommandPath -Name 'Install-Spanreed.ps1'
@@ -132,11 +214,8 @@ $null = New-Item -ItemType Directory -Path $stage
 try {
     $zip = Join-Path $stage $assetName
     Invoke-WebRequest -Uri $assets[0].browser_download_url -OutFile $zip
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $zipSha256) {
-        throw "Checksum mismatch: $assetName is not the file this installer was signed for."
-    }
     $payload = Join-Path $stage 'payload'
-    Expand-Archive -LiteralPath $zip -DestinationPath $payload
+    $inventory = Expand-VerifiedPackage -Zip $zip -Payload $payload -Version $releaseVersion -ExpectedHash $zipSha256
     # The zip hash already covers every file; these checks catch a release built or signed wrongly.
     foreach ($name in @('Spanreed.exe', 'Spanreed.dll', 'Spanreed.Core.dll')) {
         Assert-SignedByPublisher -Path (Join-Path $payload $name) -Name $name
@@ -150,6 +229,11 @@ try {
         -not $destination.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Installation paths escaped InstallRoot.'
     }
+    $receipt = [Text.UTF8Encoding]::new($false, $true).GetBytes($inventory)
+    if ($receipt.Length -gt 8MB) { throw 'App package inventory exceeds the desktop reader limit.' }
+    $outputStream = [IO.File]::Open((Join-Path $payload '.spanreed-package.sha256'), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $outputStream.Write($receipt, 0, $receipt.Length) }
+    finally { $outputStream.Dispose() }
     [IO.Directory]::Move($payload, $destination)
     $shortcutPath = $null
     if (-not $NoShortcut) {

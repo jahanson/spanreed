@@ -116,6 +116,16 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
     public Task<string> DownloadPayloadAsync(ReleaseInfo release, string path, CancellationToken ct = default) =>
         DownloadAssetAsync(release, release.Payload ?? throw new InvalidOperationException($"{release.Tag} has no {release.Product} payload."), path, ct);
 
+    // Pin the payload identity for both the installed-version check and any subsequent download.
+    internal async Task<ReleaseInfo> ResolvePayloadDigestAsync(ReleaseInfo release, CancellationToken ct = default)
+    {
+        var payload = release.Payload ?? throw new InvalidOperationException($"{release.Tag} has no {release.Product} payload.");
+        if (payload.Sha256 is not null) return release;
+        var digest = await ExpectedSha256Async(release, payload, ct).ConfigureAwait(false);
+        var assets = release.Assets.Select(a => a == payload ? a with { Sha256 = digest } : a).ToArray();
+        return release with { Assets = assets };
+    }
+
     /// <summary>
     /// Downloads one of a release's assets to <paramref name="path"/> and checks its SHA-256 against the
     /// digest GitHub reports for the asset, or the release's SHA256SUMS.txt when there is none. A mismatch
@@ -132,8 +142,7 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
         var transferToken = deadline.Token;
         try
         {
-            var expected = asset.Sha256 ?? await ChecksumFromSumsAsync(release, asset.Name, transferToken).ConfigureAwait(false)
-                ?? throw new InvalidOperationException($"{release.Tag} publishes no SHA-256 for {asset.Name}.");
+            var expected = await ExpectedSha256Async(release, asset, transferToken).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Get, asset.Url);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
             AddUserAgent(request);
@@ -172,6 +181,10 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
         }
     }
 
+    internal async Task<string> ExpectedSha256Async(ReleaseInfo release, ReleaseAsset asset, CancellationToken ct) =>
+        asset.Sha256 ?? await ChecksumFromSumsAsync(release, asset.Name, ct).ConfigureAwait(false)
+        ?? throw new InvalidOperationException($"{release.Tag} publishes no SHA-256 for {asset.Name}.");
+
     private async Task<string?> ChecksumFromSumsAsync(ReleaseInfo release, string name, CancellationToken ct)
     {
         var sums = release.Assets.FirstOrDefault(a => string.Equals(a.Name, "SHA256SUMS.txt", StringComparison.Ordinal));
@@ -180,6 +193,12 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
         AddUserAgent(request);
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
+        if (sums.Sha256 is { } expected)
+        {
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), expected, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Checksum mismatch for {sums.Name}: the download is not the file {release.Tag} published.");
+        }
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {

@@ -252,18 +252,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Restart(string folder)
+    private async Task RestartAsync(string folder, Button button)
     {
+        button.IsEnabled = false;
         try
         {
-            if (AppInstallLayout.Detect(folder)?.IsCurrentReady() != true)
+            var ready = await Task.Run(() => AppInstallLayout.Detect(folder)?.IsCurrentReady() == true);
+            if (!button.IsLoaded) return;
+            if (!ready)
             {
-                ShowNotice(InfoBarSeverity.Warning, "Couldn't restart", "The updated app is missing required files. Check for updates to repair it.");
+                ShowNotice(InfoBarSeverity.Warning, "Couldn't restart", "The updated app could not be verified. Use Check for updates to repair it or see which file needs attention.");
                 return;
             }
             var start = new ProcessStartInfo(Path.Combine(folder, "Spanreed.exe")) { WorkingDirectory = folder, UseShellExecute = false };
             using var process = Process.Start(start);
             if (process is not null) Close();
+            else button.IsEnabled = true;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
         {
@@ -328,7 +332,7 @@ public sealed partial class MainWindow : Window
         else
         {
             var restart = new Button { Content = "Restart now" };
-            restart.Click += (_, _) => Restart(restartFolder);
+            restart.Click += async (_, _) => await RestartAsync(restartFolder, restart);
             Notice.ActionButton = restart;
         }
         Notice.IsOpen = true;

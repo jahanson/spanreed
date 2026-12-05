@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Spanreed.Core.Wow;
 
 namespace Spanreed.Core.Updates;
@@ -11,15 +12,23 @@ namespace Spanreed.Core.Updates;
 /// </summary>
 public static class AddonUpdater
 {
+    private const string ManifestName = "contents.sha256.json";
+
     /// <summary>
-    /// Downloads and checks an addon release once, into <c>cacheRoot\addon-&lt;version&gt;\Spanreed</c>, and
+    /// Downloads and checks an addon release once, into a cache folder keyed by its version and zip SHA-256, and
     /// returns that folder. The zip must hold only the Spanreed folder, with a TOC of the release's version.
     /// A published folder is never replaced while it checks out, so a caller can copy from it safely.
     /// </summary>
     public static async Task<string> FetchAsync(ReleaseFeed feed, ReleaseInfo release, string cacheRoot, CancellationToken ct = default)
     {
         if (release.Product != ReleaseProduct.Addon) throw new ArgumentException("Not an addon release.", nameof(release));
-        var folder = Path.Combine(cacheRoot, "addon-" + release.Version);
+        var asset = release.Payload ?? throw new InvalidOperationException($"{release.Tag} has no addon payload.");
+        var expected = await feed.ExpectedSha256Async(release, asset, ct).ConfigureAwait(false);
+        if (expected.Length != 64 || !expected.All(char.IsAsciiHexDigit)) throw new InvalidDataException($"Invalid SHA-256 for {asset.Name}.");
+        expected = expected.ToLowerInvariant();
+        // Old builds can keep using their size-only cache. A replacement asset at the same version
+        // also gets its own folder, so the previous release can still be copied by another caller.
+        var folder = Path.Combine(cacheRoot, $"addon-v2-{release.Version}-{expected}");
         if (FindOrPublish(folder, release.Version) is { } existing) return existing;
 
         Directory.CreateDirectory(cacheRoot);
@@ -28,18 +37,25 @@ public static class AddonUpdater
         try
         {
             var zip = Path.Combine(stage, "addon.zip");
-            await feed.DownloadPayloadAsync(release, zip, ct).ConfigureAwait(false);
+            await feed.DownloadAssetAsync(release, asset with { Sha256 = expected }, zip, ct).ConfigureAwait(false);
             var payload = Path.Combine(stage, "payload");
-            // ExtractToDirectory refuses entries that would land outside the folder.
-            ZipFile.ExtractToDirectory(zip, payload);
+            // Hash and extract through the same handle, including if the staging file changed after download.
+            using (var archive = File.OpenRead(zip))
+            {
+                if (Convert.ToHexStringLower(await SHA256.HashDataAsync(archive, ct).ConfigureAwait(false)) != expected)
+                    throw new InvalidDataException($"Checksum mismatch for staged {asset.Name}.");
+                archive.Position = 0;
+                ZipFile.ExtractToDirectory(archive, payload);
+            }
             var entries = Directory.EnumerateFileSystemEntries(payload).Select(Path.GetFileName).ToList();
             if (entries.Count != 1 || !string.Equals(entries[0], AddonFiles.AddonName, StringComparison.Ordinal))
                 throw new InvalidOperationException($"{release.Tag}'s zip must hold only the {AddonFiles.AddonName} folder.");
             var stagedAddon = Path.Combine(payload, AddonFiles.AddonName);
+            var inventory = Inventory(stagedAddon) ?? throw new InvalidDataException($"The addon in {release.Tag} contains a redirected path.");
             var found = TocVersion(stagedAddon);
             if (found != release.Version)
                 throw new InvalidOperationException($"{release.Tag}'s TOC says {found?.ToString() ?? "nothing"}, not {release.Version}.");
-            File.WriteAllText(Path.Combine(payload, "contents.txt"), Inventory(stagedAddon));
+            File.WriteAllBytes(Path.Combine(payload, ManifestName), inventory);
             return FindOrPublish(folder, release.Version, payload)!;
         }
         finally
@@ -61,11 +77,13 @@ public static class AddonUpdater
         try
         {
             var addon = Path.Combine(folder, AddonFiles.AddonName);
-            var manifest = Path.Combine(folder, "contents.txt");
-            if (File.Exists(manifest) && TocVersion(addon) == version && File.ReadAllText(manifest) == Inventory(addon))
-                return addon;
+            var cached = new DirectoryInfo(folder);
+            var manifest = new FileInfo(Path.Combine(folder, ManifestName));
+            if (cached.Exists && !Redirected(cached) && manifest.Exists && !Redirected(manifest)
+                && Inventory(addon) is { } actual && manifest.Length == actual.Length
+                && File.ReadAllBytes(manifest.FullName).AsSpan().SequenceEqual(actual) && TocVersion(addon) == version) return addon;
             if (payload is null) return null;
-            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            if (cached.Exists || cached.LinkTarget is not null) cached.Delete(recursive: !Redirected(cached));
             Directory.Move(payload, folder);
             return addon;
         }
@@ -75,12 +93,42 @@ public static class AddonUpdater
         }
     }
 
-    // Record the files from the verified zip outside the addon, so a matching TOC alone cannot
-    // conceal a missing or truncated cached file. File sizes keep the cache-hit check inexpensive.
-    private static string Inventory(string addon) =>
-        string.Join('\n', new DirectoryInfo(addon).EnumerateFiles("*", SearchOption.AllDirectories)
-            .OrderBy(file => file.FullName, StringComparer.Ordinal)
-            .Select(file => FormattableString.Invariant($"{file.Length} {Path.GetRelativePath(addon, file.FullName)}")));
+    // Generate the same path-to-hash map from the checked download and from the cache. Stored paths
+    // are never opened. JSON escapes file names and directory separators are stable across platforms.
+    private static byte[]? Inventory(string addon)
+    {
+        var root = new DirectoryInfo(addon);
+        if (!root.Exists || Redirected(root)) return null;
+        using var buffer = new MemoryStream();
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartObject();
+        if (!WriteDirectory(root)) return null;
+        writer.WriteEndObject();
+        writer.Flush();
+        return buffer.ToArray();
+
+        bool WriteDirectory(DirectoryInfo directory)
+        {
+            foreach (var entry in directory.EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
+            {
+                if (Redirected(entry)) return false;
+                var relative = Path.GetRelativePath(root.FullName, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                if (entry is DirectoryInfo nested)
+                {
+                    writer.WriteNull(relative + "/");
+                    if (!WriteDirectory(nested)) return false;
+                }
+                else
+                {
+                    using var file = File.OpenRead(entry.FullName);
+                    writer.WriteString(relative, Convert.ToHexStringLower(SHA256.HashData(file)));
+                }
+            }
+            return true;
+        }
+    }
+
+    private static bool Redirected(FileSystemInfo entry) => (entry.Attributes & FileAttributes.ReparsePoint) != 0;
 
     /// <summary>True when the install has the addon and its version is older than <paramref name="available"/> (or unreadable).</summary>
     public static bool NeedsUpdate(WowInstall install, SemVersion available)
