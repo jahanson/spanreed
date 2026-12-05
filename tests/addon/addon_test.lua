@@ -14,6 +14,12 @@ function CreateFrame()
 end
 -- Units the catalog sees. "player" stays the default for every stub.
 local units = {}
+-- A stand-in for the game's secret values: reading it as a string or number raises an error.
+local function refuse() error("an addon read a secret value") end
+local SECRET = setmetatable({}, { __index = refuse, __tostring = refuse, __concat = refuse, __lt = refuse, __le = refuse })
+function issecretvalue(value) return rawequal(value, SECRET) end
+local rawtype = type
+function type(value) if rawequal(value, SECRET) then return "string" end return rawtype(value) end -- assumed: a secret keeps its type
 function UnitName(unit) return units[unit] and units[unit].name or "Veriwind" end
 function UnitGUID(unit) if units[unit] then return units[unit].guid end return unit == "player" and "Player-4372-0ABCDEF0" or nil end
 function UnitClassification(unit) return units[unit] and units[unit].class or "normal" end
@@ -24,8 +30,10 @@ function UnitIsDead(unit) return units[unit] and units[unit].dead or false end
 function CheckInteractDistance() return true end
 local gameTime = 100
 function GetTime() return gameTime end
+-- WoW Forever runs the mainline UI: spells, merchant rows and trainer rows have the mainline shapes, and
+-- the global GetSpellInfo and GetMerchantItemInfo are gone.
 local spells = { [8613] = "Skinning", [133] = "Fireball" }
-function GetSpellInfo(id) return spells[id] end
+C_Spell = { GetSpellInfo = function(id) return spells[id] and { name = spells[id], spellID = id } or nil end }
 function GetNormalizedRealmName() return "Horizon" end
 function GetRealmName() return "Horizon" end
 function GetMoney() return money end
@@ -44,18 +52,32 @@ local merchant = {
 }
 function GetMerchantNumItems() return #merchant end
 function GetMerchantItemLink(i) return merchant[i][1] end
-function GetMerchantItemInfo(i) local m = merchant[i]; return m[2], 0, m[3], m[4], m[5], true, true, false end
+C_MerchantFrame = {
+  GetItemInfo = function(i)
+    local m = merchant[i]
+    return { name = m[2], texture = 0, price = m[3], stackCount = m[4], numAvailable = m[5], isPurchasable = true,
+      isUsable = true, hasExtendedCost = false, isQuestStartItem = false }
+  end,
+}
 function CanMerchantRepair() return true end
+-- Trainer rows as Blizzard_TrainerUI (Mainline) reads them on the forever branch: name, this character's
+-- status, icon, required level, sub text, category. Row 1 is the profession's next rank.
 local trainer = {
-  { "Recipes", "", "header" },
-  { "Brown Linen Pants", "", "available", 50, 5, "Tailoring", 30, "|cffffffff|Hitem:4343::::::::|h[Brown Linen Pants]|h|r" },
+  { name = "Journeyman Tailoring", status = "available", icon = 136249, level = 10, sub = "", category = "",
+    cost = 500, skill = "Tailoring", skillRank = 50 },
+  { name = "Brown Linen Pants", status = "available", icon = 134586, level = 5, sub = "", category = "Pants",
+    cost = 50, skill = "Tailoring", skillRank = 30, link = "|cffffffff|Hitem:4343::::::::|h[Brown Linen Pants]|h|r" },
+  { name = "Frost Armor", status = "used", icon = 135843, level = 10, sub = "Rank 2", category = "Frost", cost = 100 },
 }
 function GetNumTrainerServices() return #trainer end
-function GetTrainerServiceInfo(i) local t = trainer[i]; return t[1], t[2], t[3] end
-function GetTrainerServiceCost(i) return trainer[i][4] end
-function GetTrainerServiceLevelReq(i) return trainer[i][5] end
-function GetTrainerServiceSkillReq(i) return trainer[i][6], trainer[i][7], true end
-function GetTrainerServiceItemLink(i) return trainer[i][8] end
+function GetTrainerServiceInfo(i)
+  local t = trainer[i]
+  return t.name, t.status, t.icon, t.level, t.sub, t.category
+end
+function GetTrainerServiceStepIndex() return 1 end
+function GetTrainerServiceCost(i) return trainer[i].cost, trainer[i].skill ~= nil end
+function GetTrainerServiceSkillReq(i) return trainer[i].skill, trainer[i].skillRank, trainer[i].skill ~= nil end
+function GetTrainerServiceItemLink(i) return trainer[i].link end
 local lootSlots = {}
 function GetNumLootItems() return #lootSlots end
 function GetLootSlotLink(slot) return lootSlots[slot].link end
@@ -116,6 +138,12 @@ fire(f, "LOOT_OPENED") -- the skinning window reopened without a new cast
 local boar = "Creature-0-4372-0-11-524-00007B8C9D"
 lootSlots = { { link = nil, count = 0, guid = boar } } -- coins only
 fire(f, "LOOT_OPENED")
+-- Under unit identity restrictions the game returns secret values: no error, and nothing enters the catalog.
+units.target = { guid = SECRET, name = SECRET, level = SECRET, class = SECRET, ctype = SECRET, reaction = SECRET,
+  controlled = SECRET, dead = SECRET }
+fire(f, "PLAYER_TARGET_CHANGED")
+lootSlots = { { link = "|cffffffff|Hitem:2672::::::::|h[Stringy Wolf Meat]|h|r", count = SECRET, guid = SECRET } }
+fire(f, "LOOT_OPENED")
 units.target = { guid = "Player-4372-0BEEF000", name = "Ixchel" }
 fire(f, "PLAYER_TARGET_CHANGED")
 units.target = { guid = "Creature-0-4372-0-11-1860-0000AAAAAA", name = "Voidwalker", controlled = true }
@@ -126,12 +154,17 @@ local cat = SpanreedDB.catalog
 local vendor = cat.vendor[1250]
 check("vendor: items by id with price, stack and limited stock", vendor and vendor.items[2320].price == 10
   and vendor.items[2320].limit == -1 and vendor.items[6270].price == 200)
-check("vendor: buying the last copy keeps the stock limit", vendor.items[6270].limit == 1 and vendor.items[6270].available == 0)
+check("vendor: buying the last copy keeps the stock limit", vendor ~= nil and vendor.items[6270].limit == 1 and vendor.items[6270].available == 0)
 check("vendor: NPC marked as vendor and repairer, with a 0.5% map cell", cat.npc[1250].services.vendor
   and cat.npc[1250].services.repair and cat.npc[1250].seen["37:83:130"] == 1)
 local service = cat.trainer[1103] and cat.trainer[1103].services
-check("trainer: headers skipped; cost, level, skill and item kept", service and #service == 1 and service[1].name == "Brown Linen Pants"
-  and service[1].cost == 50 and service[1].level == 5 and service[1].skill == "Tailoring" and service[1].skillRank == 30 and service[1].item == 4343)
+check("trainer: every row kept, the next profession rank marked as the step", service and #service == 3
+  and service[1].name == "Journeyman Tailoring" and service[1].step == true and service[1].level == 10 and service[2].step == nil)
+check("trainer: cost, level from the row, skill, item and category kept", service ~= nil and service[2].name == "Brown Linen Pants"
+  and service[2].cost == 50 and service[2].level == 5 and service[2].skill == "Tailoring" and service[2].skillRank == 30
+  and service[2].item == 4343 and service[2].category == "Pants" and service[2].rank == nil)
+check("trainer: rank comes from the sub text, never the character's status", service ~= nil and service[3] ~= nil and service[3].rank == "Rank 2"
+  and service[3].category == "Frost" and service[3].level == 10 and service[1].rank == nil)
 local kill = cat.loot["npc:299"]
 local wolfSources = 0
 for key in pairs(cat.loot) do
@@ -143,6 +176,8 @@ local skin = cat.loot["npc:299|Skinning"]
 check("loot: skinning the same corpse is its own source, kept on reopen", skin and skin.opens == 1 and skin.items[7286].drops == 1)
 check("loot: a coins-only window still counts as an opening", cat.loot["npc:524"] and cat.loot["npc:524"].opens == 1
   and next(cat.loot["npc:524"].items) == nil)
+local function size(map) local n = 0; for _ in pairs(map) do n = n + 1 end; return n end
+check("secret values: a restricted unit and its loot are skipped", size(cat.npc) == 3 and size(cat.loot) == 3)
 check("npc: name, level, type and reaction from the target", cat.npc[299].name == "Diseased Young Wolf" and cat.npc[299].minLevel == 2
   and cat.npc[299].type == "Beast" and cat.npc[299].reaction == 2)
 check("npc: players and player-controlled pets stay out", cat.npc[1860] == nil and next(cat.npc, nil) ~= nil

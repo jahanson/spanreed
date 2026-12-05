@@ -152,9 +152,22 @@ local function catalog()
   return c
 end
 
+-- WoW Forever has the mainline "secret values" rules: when unit identity is restricted, APIs such as
+-- UnitGUID and UnitCreatureType return values an addon can't read, compare or test. The catalog treats
+-- them as unknown instead of raising an error.
+local issecret = _G.issecretvalue
+local function secret(value)
+  return value ~= nil and issecret ~= nil and issecret(value) == true
+end
+local function plain(value)
+  if secret(value) then return nil end
+  return value
+end
+
 -- "Creature-0-4372-1-11-<npcId>-<spawn>" gives ("npc", npcId); GameObject GUIDs give ("object", id).
 -- Players, pets and anything else return nil, so they never enter the catalog.
 local function parseGuid(guid)
+  guid = plain(guid)
   if type(guid) ~= "string" then return nil end
   local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
   if kind == "Creature" or kind == "Vehicle" then return "npc", tonumber(id) end
@@ -167,19 +180,23 @@ local function npcIdOf(unit)
   local kind, id = parseGuid(guid)
   if kind ~= "npc" then return nil end
   local controlled = api("UnitPlayerControlled")
-  if controlled and controlled(unit) then return nil end
+  if controlled then
+    local isControlled = controlled(unit)
+    if secret(isControlled) or isControlled then return nil end
+  end
   return id
 end
 
 local function cell()
-  local map = mapId()
+  local map = plain(mapId())
   local position = api("C_Map.GetPlayerMapPosition")
   if not map or not position then return nil end
   local point = position(map, "player")
   if not point then return nil end
   local x, y
   if type(point) == "table" and point.GetXY then x, y = point:GetXY() else x, y = point.x, point.y end
-  if not x or not y or (x == 0 and y == 0) then return nil end
+  x, y = plain(x), plain(y)
+  if type(map) ~= "number" or not x or not y or (x == 0 and y == 0) then return nil end
   return string.format("%d:%d:%d", map, math.floor(x * GRID), math.floor(y * GRID))
 end
 
@@ -192,18 +209,18 @@ local function noteNpc(unit, service, near)
   local npcs = catalog().npc
   local n = npcs[id] or {}
   npcs[id] = n
-  n.name = UnitName(unit) or n.name
-  local level = UnitLevel and UnitLevel(unit)
+  n.name = plain(UnitName(unit)) or n.name
+  local level = UnitLevel and plain(UnitLevel(unit))
   if type(level) == "number" and level > 0 then
     n.minLevel = math.min(n.minLevel or level, level)
     n.maxLevel = math.max(n.maxLevel or level, level)
   end
   local classification = api("UnitClassification")
-  if classification then n.class = classification(unit) or n.class end
+  if classification then n.class = plain(classification(unit)) or n.class end
   local creatureType = api("UnitCreatureType")
-  if creatureType then n.type = creatureType(unit) or n.type end
+  if creatureType then n.type = plain(creatureType(unit)) or n.type end
   local reaction = api("UnitReaction")
-  if reaction then n.reaction = reaction(unit, "player") or n.reaction end
+  if reaction then n.reaction = plain(reaction(unit, "player")) or n.reaction end
   if service then
     n.services = n.services or {}
     n.services[service] = true
@@ -220,16 +237,30 @@ local function noteNpc(unit, service, near)
 end
 
 local function itemIdOf(link)
-  return link and tonumber(link:match("|Hitem:(%d+)")) or nil
+  link = plain(link)
+  return type(link) == "string" and tonumber(link:match("|Hitem:(%d+)")) or nil
+end
+
+-- WoW Forever runs the mainline UI, which reads a merchant row through C_MerchantFrame.GetItemInfo (a
+-- table). Older clients only have the positional GetMerchantItemInfo.
+local function merchantRow(i)
+  local modern = api("C_MerchantFrame.GetItemInfo")
+  if modern then
+    local row = modern(i)
+    if type(row) ~= "table" then return nil end
+    return row.price, row.stackCount, row.numAvailable, row.hasExtendedCost
+  end
+  local _, _, price, stack, available, _, _, extendedCost = api("GetMerchantItemInfo")(i)
+  return price, stack, available, extendedCost
 end
 
 -- MERCHANT_UPDATE refreshes the list during the same visit, so only MERCHANT_SHOW counts a sighting.
 local function snapshotVendor(visit)
   local id = noteNpc("npc", "vendor", visit)
   local count = api("GetMerchantNumItems")
-  local info = api("GetMerchantItemInfo")
+  local hasInfo = api("C_MerchantFrame.GetItemInfo") or api("GetMerchantItemInfo")
   local link = api("GetMerchantItemLink")
-  if not id or not count or not info or not link then return end
+  if not id or not count or not hasInfo or not link then return end
   -- "available" is what is left right now (-1 for unlimited); "limit" keeps the most ever seen, so
   -- buying the last copy of a limited recipe doesn't erase how many the vendor stocks.
   local previous = catalog().vendor[id]
@@ -237,8 +268,8 @@ local function snapshotVendor(visit)
   local items = {}
   for i = 1, count() do
     local itemId = itemIdOf(link(i))
-    if itemId then
-      local _, _, price, stack, available, _, _, extendedCost = info(i)
+    local price, stack, available, extendedCost = merchantRow(i)
+    if itemId and price then
       local limit = available
       local old = before[itemId]
       if type(available) == "number" and available >= 0 and old and type(old.limit) == "number" and old.limit > available then
@@ -252,6 +283,14 @@ local function snapshotVendor(visit)
   catalog().vendor[id] = { t = time(), items = items }
 end
 
+local function nonEmpty(value)
+  return type(value) == "string" and value ~= "" and value or nil
+end
+
+-- WoW Forever runs the mainline trainer UI. GetTrainerServiceInfo returns the name, this character's
+-- status ("available", "unavailable" or "used", left out because it isn't a fact about the trainer), the
+-- icon, the required level, the sub text ("Rank 4") and a category. There are no header rows: categories
+-- group the list instead. GetTrainerServiceStepIndex names the row that teaches a profession's next rank.
 local function snapshotTrainer()
   local id = noteNpc("npc", "trainer", true)
   local count = api("GetNumTrainerServices")
@@ -261,13 +300,19 @@ local function snapshotTrainer()
   local levelReq = api("GetTrainerServiceLevelReq")
   local skillReq = api("GetTrainerServiceSkillReq")
   local itemLink = api("GetTrainerServiceItemLink")
+  local stepIndex = api("GetTrainerServiceStepIndex")
+  local step = stepIndex and stepIndex()
   local services = {}
   for i = 1, count() do
-    local name, rank, category = info(i)
-    if name and category ~= "header" then
-      local s = { name = name, rank = rank ~= "" and rank or nil }
+    local name, _, _, reqLevel, subText, category = info(i)
+    if name then
+      local s = { name = name, rank = nonEmpty(subText), category = nonEmpty(category), step = (i == step) or nil }
       if cost then s.cost = cost(i) end
-      if levelReq then s.level = levelReq(i) end
+      if type(reqLevel) == "number" then
+        s.level = reqLevel
+      elseif levelReq then
+        s.level = levelReq(i)
+      end
       if skillReq then
         local skill, skillRank = skillReq(i)
         if skill then s.skill, s.skillRank = skill, skillRank end
@@ -317,7 +362,7 @@ local function recordLoot()
   if not sources then
     -- Without per-slot sources, only a dead target is a safe guess.
     local dead = api("UnitIsDead")
-    if dead and dead("target") then fallback = UnitGUID("target") end
+    if dead and plain(dead("target")) then fallback = plain(UnitGUID("target")) end
   end
   -- Every slot, coins included, names its sources, so a window with no items still counts as opened.
   local slots, order, known = {}, {}, {}
@@ -325,9 +370,9 @@ local function recordLoot()
     local list = {}
     if sources then
       local raw = { sources(slot) }
-      for i = 1, #raw, 2 do list[#list + 1] = { guid = raw[i], quantity = tonumber(raw[i + 1]) or 1 } end
+      for i = 1, #raw, 2 do list[#list + 1] = { guid = raw[i], quantity = tonumber(plain(raw[i + 1])) or 1 } end
     elseif fallback then
-      local quantity = slotInfo and tonumber((select(3, slotInfo(slot)))) or 1
+      local quantity = slotInfo and tonumber(plain((select(3, slotInfo(slot))))) or 1
       list[1] = { guid = fallback, quantity = quantity }
     end
     slots[#slots + 1] = { item = slotLink and itemIdOf(slotLink(slot)) or nil, sources = list }

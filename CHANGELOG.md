@@ -15,11 +15,14 @@ so each section must state what was actually verified.
     (counted only within talking range).
   - Vendors: each item's price, stack, current stock and stock limit (the most copies ever seen, so buying
     the last one doesn't erase it).
-  - Trainers: each service's cost, level, skill requirement and taught item.
+  - Trainers: each service's cost, required level, rank, category, skill requirement and taught item, read
+    the way WoW Forever's mainline trainer UI reads them, with the profession's next rank marked.
   - Loot by source: per NPC or object, split by how it was opened: a kill, or one of the loot spells
     (Skinning, Herb Gathering, Mining, Pick Pocket, Fishing, Opening). Every opening counts, coins-only
     windows included, and a reopened window keeps the action it was opened with.
-  Players and player-controlled units are never recorded. The desktop client doesn't read the catalog yet.
+  Players and player-controlled units are never recorded, and neither are the secret values the game
+  returns when unit identity is restricted. Vendor rows come from `C_MerchantFrame.GetItemInfo`, as in
+  Forever's UI. The desktop client doesn't read the catalog yet.
 
 ## [0.1.2] - 2026-12-05
 
