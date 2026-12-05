@@ -48,6 +48,7 @@ dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-resto
   RELEASING.md and SIGNING.md); never push `v*` tags by hand.
 - `scripts/Install-Spanreed.ps1` is the unsigned installer source. Keep it ASCII-only and clean under
   PSScriptAnalyzer's default rules and `CodeFormatting` (CI checks both). Its two `__SPANREED_*__`
-  placeholders must each appear exactly once: the release workflow stamps them and signs the result.
+  placeholders must each appear exactly once: the release workflow stamps them and signs the result. It must
+  still parse in Windows PowerShell 5.1, which hands it to `pwsh` (CI's Windows job checks the hand-off).
 - Work on a branch and open a pull request; don't push to `main` directly.
 - Use US English in code, docs and commit messages.

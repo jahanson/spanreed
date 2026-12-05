@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
 so each section must state what was actually verified.
 
+## [Unreleased]
+
+### Added
+
+- `spanreed` command. The installer writes a launcher, `<InstallRoot>\bin\spanreed.cmd`, that starts the version
+  it installed, and adds that `bin` folder to the user PATH once (`-NoPath` skips it). The PATH edit keeps the
+  value's registry type and `%VARIABLE%` entries; the app folder itself never goes on PATH.
+
+### Fixed
+
+- Starting the installer from Windows PowerShell 5.1 failed on its `#Requires -Version 7.4` line. It now hands
+  itself to `pwsh` with the same arguments, or says how to install PowerShell 7 when `pwsh` is missing. The
+  documented install command runs it with `pwsh -NoProfile -File`, which works from either shell.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added
