@@ -526,6 +526,30 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         Check("addon update: a zip with anything beside the Spanreed folder is refused", refused?.Contains("only the Spanreed folder", StringComparison.Ordinal) == true
             && !Directory.EnumerateDirectories(cache, ".stage-*").Any());
 
+        // A checksum-valid addon zip of a few hundred KiB that unpacks past the extraction budget.
+        byte[] bomb;
+        using (var bombZip = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(bombZip, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using (var toc = new StreamWriter(archive.CreateEntry("Spanreed/Spanreed.toc").Open()))
+                    toc.Write("## Version: 0.2.1\nSpanreed.lua\n");
+                using var big = archive.CreateEntry("Spanreed/Spanreed.lua", CompressionLevel.SmallestSize).Open();
+                var zeros = new byte[1024 * 1024];
+                for (int i = 0; i <= AddonUpdater.MaxExtractedBytes / zeros.Length; i++) big.Write(zeros);
+            }
+            bomb = bombZip.ToArray();
+        }
+        var bombUrl = Base + "addon-v-bomb/spanreed-addon-0.2.1.zip";
+        handler.Files[bombUrl] = bomb;
+        var bombRelease = good with { Assets = [good.Payload! with { Url = new Uri(bombUrl), Size = bomb.Length, Sha256 = Sha(bomb) }] };
+        var bombCache = Path.Combine(temp.FullName, "bomb-cache");
+        string? bombRefused = null;
+        try { await AddonUpdater.FetchAsync(feed, bombRelease, bombCache); } catch (InvalidDataException e) { bombRefused = e.Message; }
+        Check("addon update: an archive that unpacks past the size budget is refused and leaves nothing behind",
+            bomb.Length < 1024 * 1024 && bombRefused?.Contains("unpacks to more than", StringComparison.Ordinal) == true
+            && !Directory.EnumerateFileSystemEntries(bombCache).Any());
+
         // Another fetch of the same version publishes the folder while this one downloads; its caller may be
         // copying from it, so this fetch must reuse it and not delete it.
         var raceCache = Path.Combine(temp.FullName, "race-cache");

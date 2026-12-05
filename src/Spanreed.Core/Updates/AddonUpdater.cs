@@ -14,6 +14,11 @@ public static class AddonUpdater
 {
     private const string ManifestName = "contents.sha256.json";
 
+    // The addon is a few Lua files. These bound what an archive may unpack to, counted from the bytes
+    // actually written rather than the sizes the ZIP headers claim.
+    internal const long MaxExtractedBytes = 64L * 1024 * 1024;
+    internal const int MaxEntries = 4096;
+
     /// <summary>
     /// Downloads and checks an addon release once, into a cache folder keyed by its version and zip SHA-256, and
     /// returns that folder. The zip must hold only the Spanreed folder, with a TOC of the release's version.
@@ -45,7 +50,7 @@ public static class AddonUpdater
                 if (Convert.ToHexStringLower(await SHA256.HashDataAsync(archive, ct).ConfigureAwait(false)) != expected)
                     throw new InvalidDataException($"Checksum mismatch for staged {asset.Name}.");
                 archive.Position = 0;
-                ZipFile.ExtractToDirectory(archive, payload);
+                await ExtractBoundedAsync(archive, payload, ct).ConfigureAwait(false);
             }
             var entries = Directory.EnumerateFileSystemEntries(payload).Select(Path.GetFileName).ToList();
             if (entries.Count != 1 || !string.Equals(entries[0], AddonFiles.AddonName, StringComparison.Ordinal))
@@ -61,6 +66,44 @@ public static class AddonUpdater
         finally
         {
             if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Unpacks a zip into <paramref name="destination"/> like ZipFile.ExtractToDirectory, but refuses an archive
+    /// with more than <see cref="MaxEntries"/> entries or more than <see cref="MaxExtractedBytes"/> of content,
+    /// so a small archive cannot fill the drive. Entries outside the destination are refused too.
+    /// </summary>
+    internal static async Task ExtractBoundedAsync(Stream zip, string destination, CancellationToken ct)
+    {
+        using var archive = new ZipArchive(zip, ZipArchiveMode.Read, leaveOpen: true);
+        if (archive.Entries.Count > MaxEntries)
+            throw new InvalidDataException($"The addon archive has more than {MaxEntries} entries.");
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination)) + Path.DirectorySeparatorChar;
+        Directory.CreateDirectory(root);
+        long budget = MaxExtractedBytes;
+        var buffer = new byte[81920];
+        foreach (var entry in archive.Entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            var path = Path.GetFullPath(Path.Combine(root, entry.FullName));
+            if (!path.StartsWith(root, StringComparison.Ordinal))
+                throw new InvalidDataException($"Addon archive entry leaves the folder: {entry.FullName}.");
+            if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
+            {
+                Directory.CreateDirectory(path);
+                continue;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await using var source = entry.Open();
+            await using var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
+            int read;
+            while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                budget -= read;
+                if (budget < 0) throw new InvalidDataException($"The addon archive unpacks to more than {MaxExtractedBytes / (1024 * 1024)} MiB.");
+                await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            }
         }
     }
 
