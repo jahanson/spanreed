@@ -41,6 +41,7 @@
             <Style x:Key="SrStatValue" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="26" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                 <Setter Property="Foreground" Value="{StaticResource SrForeground}" />
             </Style>
         </ResourceDictionary>

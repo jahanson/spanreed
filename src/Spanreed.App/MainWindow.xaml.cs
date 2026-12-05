@@ -31,12 +31,17 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-        AppWindow.Resize(new SizeInt32(1180, 780));
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        // AppWindow sizes are physical pixels; scale the design size by the monitor's DPI once XAML knows it.
+        Root.Loaded += (_, _) =>
         {
-            presenter.PreferredMinimumWidth = 940;
-            presenter.PreferredMinimumHeight = 600;
-        }
+            double scale = Root.XamlRoot.RasterizationScale;
+            AppWindow.Resize(new SizeInt32((int)(1180 * scale), (int)(780 * scale)));
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.PreferredMinimumWidth = (int)(940 * scale);
+                presenter.PreferredMinimumHeight = (int)(600 * scale);
+            }
+        };
 
         _ui = DispatcherQueue.GetForCurrentThread();
         _engine = new SyncEngine(SpanreedPaths.Default());
