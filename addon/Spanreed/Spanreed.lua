@@ -59,6 +59,70 @@ local function questTitle(questId)
   return nil
 end
 
+-- Which game APIs this client has. The world catalog is built around the answer, so the addon records it
+-- as a "probe" event once per game build and probe version, and again on /spanreed probe.
+local PROBE_VERSION = 1
+local PROBE_APIS = {
+  -- Where loot came from
+  "GetNumLootItems", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo",
+  -- Positions
+  "C_Map.GetBestMapForUnit", "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfo", "GetPlayerMapPosition",
+  -- Units and the combat log
+  "UnitGUID", "UnitClassification", "UnitCreatureType", "UnitReaction", "CombatLogGetCurrentEventInfo",
+  -- Vendors
+  "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemLink", "GetMerchantItemCostInfo",
+  "C_MerchantFrame.GetItemInfo",
+  -- Trainers
+  "GetNumTrainerServices", "GetTrainerServiceInfo", "GetTrainerServiceCost", "GetTrainerServiceLevelReq",
+  "GetTrainerServiceSkillReq", "GetTrainerServiceItemLink",
+  -- Quests
+  "GetQuestID", "GetQuestsCompleted", "C_QuestLog.GetAllCompletedQuestIDs", "C_QuestLog.IsQuestFlaggedCompleted",
+  "GetQuestLogRewardInfo",
+  -- Gossip and flight paths
+  "C_GossipInfo.GetOptions", "GetGossipOptions", "NumTaxiNodes", "TaxiNodeName", "C_TaxiMap.GetAllTaxiNodes",
+  -- Professions and recipes
+  "GetNumSkillLines", "GetSkillLineInfo", "GetNumTradeSkills", "GetTradeSkillInfo", "GetTradeSkillItemLink",
+  "GetNumCrafts", "C_TradeSkillUI.GetAllRecipeIDs",
+  -- Bags, bank, mail and reputation
+  "C_Container.GetContainerNumSlots", "C_Container.GetContainerItemInfo", "GetContainerItemInfo",
+  "GetInboxNumItems", "GetNumFactions", "GetFactionInfo", "C_Reputation.GetFactionDataByIndex",
+  -- Items, spells and instances
+  "GetItemInfo", "C_Item.GetItemInfo", "GetSpellInfo", "C_Spell.GetSpellInfo", "GetInstanceInfo",
+}
+
+local function hasApi(path)
+  local value = _G
+  for part in path:gmatch("[^.]+") do
+    if type(value) ~= "table" then return false end
+    value = value[part]
+  end
+  return type(value) == "function"
+end
+
+local function buildInfo()
+  if not GetBuildInfo then return nil, nil, nil end
+  local version, build, _, interface = GetBuildInfo()
+  return version, build, interface
+end
+
+local function probeKey()
+  local _, build = buildInfo()
+  return PROBE_VERSION .. ":" .. tostring(build)
+end
+
+local function probe()
+  local version, build, interface = buildInfo()
+  local apis, missing = {}, {}
+  for _, path in ipairs(PROBE_APIS) do
+    local present = hasApi(path)
+    apis[path] = present
+    if not present then missing[#missing + 1] = path end
+  end
+  push("probe", { probe = PROBE_VERSION, version = version, build = build, interface = interface, apis = apis })
+  db.probed = probeKey()
+  return #PROBE_APIS - #missing, #PROBE_APIS, missing
+end
+
 local frame = CreateFrame("Frame")
 local handlers = {}
 
@@ -79,6 +143,7 @@ function handlers.PLAYER_LOGIN()
   lastMoney = GetMoney()
   local _, class = UnitClass("player")
   push("login", { level = UnitLevel("player"), class = class, money = lastMoney, zone = zoneName(), map = mapId() })
+  if db.probed ~= probeKey() then probe() end
 end
 
 function handlers.PLAYER_LOGOUT()
@@ -137,6 +202,11 @@ SlashCmdList.SPANREED = function(msg)
   if msg == "sync" then
     -- A reload makes the game write SpanreedDB now, so the client syncs without logging out.
     ReloadUI()
+  elseif msg == "probe" then
+    if not db then return end
+    local present, total, missing = probe()
+    print(string.format("|cffff6f91Spanreed|r: %d of %d game APIs present. Missing: %s. Type /spanreed sync to send the result.",
+      present, total, #missing > 0 and table.concat(missing, ", ") or "none"))
   else
     local pending = db and #db.events or 0
     print(string.format("|cffff6f91Spanreed|r: %d events waiting, last acknowledged #%s. Type /spanreed sync to send them now.",

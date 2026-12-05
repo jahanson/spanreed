@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace Spanreed.Core.Sync;
 
@@ -18,8 +19,26 @@ public static class EventFormatter
         "quest_done" => new($"Turned in {Quest(e)}", Join(e.Number("xp") is long xp and > 0 ? $"{xp:N0} XP" : null, e.Number("reward") is long r and > 0 ? Money(r) : null), ""),
         "loot" => new($"Looted {e.Text("name") ?? $"item {e.Number("item")}"}{(e.Number("count") is long c and > 1 ? $" x{c}" : "")}", "", ""),
         "death" => new("Died", e.Text("zone") ?? "", ""),
+        "probe" => Probe(e),
         _ => new(e.Kind, "", ""),
     };
+
+    // The addon's record of which game APIs this client has; the world catalog is built around it.
+    private static EventText Probe(SpanreedEvent e)
+    {
+        if (!e.Data.TryGetProperty("apis", out var apis) || apis.ValueKind != JsonValueKind.Object) return new("Game API check", "", "");
+        int present = 0, total = 0;
+        var missing = new List<string>();
+        foreach (var api in apis.EnumerateObject())
+        {
+            total++;
+            if (api.Value.ValueKind == JsonValueKind.True) present++;
+            else missing.Add(api.Name);
+        }
+        missing.Sort(StringComparer.Ordinal);
+        string title = string.Create(CultureInfo.InvariantCulture, $"Game API check: {present} of {total} present");
+        return new(title, missing.Count == 0 ? "Missing: none" : "Missing: " + string.Join(", ", missing), "");
+    }
 
     private static string Quest(SpanreedEvent e) => e.Text("title") ?? $"quest {e.Number("quest")}";
 

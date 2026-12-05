@@ -19,6 +19,7 @@ function GetMoney() return money end
 function UnitLevel() return 42 end
 function UnitClass() return "Mage", "MAGE" end
 function GetRealZoneText() return "Elwynn Forest" end
+function GetBuildInfo() return "1.60.1", "71309", "Dec 4 2026", 16001 end
 C_Map = { GetBestMapForUnit = function() return 37 end }
 C_QuestLog = { GetTitleForQuestID = function(id) return id == 783 and "A Threat Within" or nil end }
 function Ambiguate(name) return (name:gsub("%-.*$", "")) end
@@ -50,12 +51,14 @@ fire(f, "QUEST_ACCEPTED", 5, 783)
 fire(f, "PLAYER_LOGOUT")
 
 local ev = SpanreedDB.events
-check("records 5 events (other player's loot ignored)", #ev == 5)
+check("records 6 events (other player's loot ignored)", #ev == 6)
 check("login carries character and level", ev[1].k == "login" and ev[1].c == "Veriwind-Horizon" and ev[1].level == 42)
-check("money delta is +500", ev[2].k == "money" and ev[2].delta == 500)
-check("loot parses item id, name and count", ev[3].k == "loot" and ev[3].item == 2589 and ev[3].name == "Linen Cloth" and ev[3].count == 2)
-check("classic QUEST_ACCEPTED signature gives quest id and title", ev[4].quest == 783 and ev[4].title == "A Threat Within")
-check("sequence numbers run 1..5", ev[1].seq == 1 and ev[5].seq == 5 and SpanreedDB.nextSeq == 6)
+check("first login probes the client's APIs", ev[2].k == "probe" and ev[2].build == "71309" and ev[2].interface == 16001
+  and ev[2].apis["C_Map.GetBestMapForUnit"] == true and ev[2].apis["GetLootSourceInfo"] == false)
+check("money delta is +500", ev[3].k == "money" and ev[3].delta == 500)
+check("loot parses item id, name and count", ev[4].k == "loot" and ev[4].item == 2589 and ev[4].name == "Linen Cloth" and ev[4].count == 2)
+check("classic QUEST_ACCEPTED signature gives quest id and title", ev[5].quest == 783 and ev[5].title == "A Threat Within")
+check("sequence numbers run 1..6", ev[1].seq == 1 and ev[6].seq == 6 and SpanreedDB.nextSeq == 7)
 
 -- WoW-style serializer, so the C# tests can parse what the addon really produces.
 local function ser(v, indent, out)
@@ -89,14 +92,20 @@ local id = SpanreedDB.id
 SpanreedLink = { ack = { [id] = 3 } }
 f = load()
 fire(f, "ADDON_LOADED", "Spanreed")
-check("ack prunes acknowledged events", #SpanreedDB.events == 2 and SpanreedDB.events[1].seq == 4 and SpanreedDB.acked == 3)
+check("ack prunes acknowledged events", #SpanreedDB.events == 3 and SpanreedDB.events[1].seq == 4 and SpanreedDB.acked == 3)
 check("install id survives reloads", SpanreedDB.id == id)
 fire(f, "PLAYER_LOGIN")
-check("numbering continues after prune", SpanreedDB.events[3].seq == 6)
+check("numbering continues after prune", SpanreedDB.events[4].seq == 7)
+check("the same build is not probed twice", #SpanreedDB.events == 4 and SpanreedDB.events[4].k == "login")
+SlashCmdList.SPANREED("probe")
+check("/spanreed probe records a fresh probe", #SpanreedDB.events == 5 and SpanreedDB.events[5].k == "probe")
+GetBuildInfo = function() return "1.60.2", "71400", "Dec 9 2026", 16002 end
+fire(f, "PLAYER_LOGIN")
+check("a new game build is probed again", SpanreedDB.events[7].k == "probe" and SpanreedDB.events[7].build == "71400")
 SpanreedLink = { ack = { other = 99 } }
 f = load()
 fire(f, "ADDON_LOADED", "Spanreed")
-check("another install's ack is ignored", #SpanreedDB.events == 3)
+check("another install's ack is ignored", #SpanreedDB.events == 7)
 
 io.write(failures == 0 and "addon: all passed\n" or ("addon: " .. failures .. " failed\n"))
 os.exit(failures == 0 and 0 or 1)
