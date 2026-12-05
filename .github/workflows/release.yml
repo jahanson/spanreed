@@ -1,8 +1,12 @@
 name: Release
 
+# Merging a Version.props change into main publishes that version. The tag is created only when the
+# signed release is published, so a failed run leaves no tag and can be rerun from main.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['Version.props']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,27 +17,28 @@ concurrency:
 
 jobs:
   version:
-    name: Match the tag to the source on main
+    name: Read the version and check it is unreleased
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
+      release: ${{ steps.tag.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Tag, Version.props, addon TOC, changelog and main history agree
+      - name: Version.props, addon TOC and changelog agree; the version has no tag yet
         id: tag
         shell: pwsh
         run: |
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) { throw 'The tagged commit must be in main.' }
+          if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'Releases run only from main.' }
           $version = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
           if ($version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
               throw "Version.props holds '$version', which is not major.minor.patch[-prerelease]."
           }
-          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "The tag must be exactly v$version." }
+          # fetch-depth 0 brings every tag. An existing tag means this version is already released.
+          $released = [bool](git tag --list "v$version")
           $toc = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
           if ($toc -cne $version) { throw "Spanreed.toc says '$toc' but Version.props says '$version'." }
           # Release notes are that version's CHANGELOG.md section; a release without one stops here.
@@ -49,7 +54,10 @@ jobs:
           Set-Content -LiteralPath notes/release-notes.md -Value $text
           "version=$version" >> $env:GITHUB_OUTPUT
           "prerelease=$($version.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          "release=$((-not $released).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          if ($released) { Write-Output "v$version is already released; nothing to publish." }
+      - if: steps.tag.outputs.release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: notes/release-notes.md
@@ -58,6 +66,7 @@ jobs:
   windows:
     name: Build, test, sign and package Windows x64
     needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: windows-2025
     environment: release
     permissions:
@@ -72,14 +81,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require the release tag and main history
+      - name: Require main
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -cne "v$env:RELEASE_VERSION") {
-              throw 'The signing job requires the matching release tag.'
-          }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) { throw 'The tagged commit must be in main.' }
+          if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'The signing job runs only from main.' }
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
@@ -168,6 +173,7 @@ jobs:
   publish:
     name: Checksum and publish the release
     needs: [version, windows]
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -188,8 +194,10 @@ jobs:
           assets=("spanreed-$VERSION-win-x64.zip" "spanreed-addon-$VERSION.zip")
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          # The draft names a tag that does not exist yet; publishing creates it on the tested commit.
+          tag="v$VERSION"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Spanreed $VERSION" --notes-file release-notes.md --prerelease="$PRERELEASE" \
             "${assets[@]}" SHA256SUMS.txt
           latest=true; [[ "$PRERELEASE" == true ]] && latest=false
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"

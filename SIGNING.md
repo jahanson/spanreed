@@ -15,7 +15,7 @@ nahel-forge/wowlive and jahanson/zygor-guides. Pull request CI is unsigned and h
 | Expected certificate publisher | Joseph Hanson |
 | User-assigned managed identity | link-router-github-signing (existing) |
 | Role | Artifact Signing Certificate Profile Signer, scoped only to HansonPublicTrust (existing) |
-| GitHub environment | release, restricted to tags matching v* |
+| GitHub environment | release, restricted to the main branch |
 
 Authentication is OIDC through azure/login. No client secret or signing key is stored in GitHub. The
 identity's existing role is reused. This repository needs its own federated credential on that identity,
@@ -33,8 +33,8 @@ substitute an older name-only subject format.
 
 Variables under the GitHub `release` environment (identifiers, not credentials): `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`,
-`AZURE_SIGNING_PROFILE` and `AZURE_SIGNING_PUBLISHER`. The environment's deployment policy rejects branch
-and PR jobs; the workflow also requires an exact version tag on a commit in `main`.
+`AZURE_SIGNING_PROFILE` and `AZURE_SIGNING_PUBLISHER`. The environment's deployment policy rejects every
+branch but `main` and all PR jobs; the workflow also refuses any ref but `main`.
 
 ## What gets signed
 
@@ -53,9 +53,10 @@ jahanson/zygor-guides v1.0.1.
 
 ## Status
 
-Not yet exercised. The first authorized tag release is the first end-to-end signing test; until it passes,
-configuration readback alone does not prove signing works. Before that tag, the federated credential above
-must exist and the `release` environment must hold the variables.
+Verified end to end by v0.1.0 (2026-12-05, then tag-triggered): `Spanreed.exe`, `Spanreed.dll` and
+`Spanreed.Core.dll` were signed by Joseph Hanson with Microsoft RFC 3161 timestamps, and the downloaded
+assets matched `SHA256SUMS.txt`. The OIDC subject depends only on the `release` environment, so the switch
+to publishing on merge does not change the federated credential.
 
 ## References
 
