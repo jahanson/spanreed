@@ -16,12 +16,17 @@ SpanreedDB = {
 				},
 				["opens"] = 1,
 			},
-			["npc:299|spell:8613"] = {
+			["npc:299|Skinning"] = {
 				["items"] = {
 					[7286] = {
 						["drops"] = 1,
 						["total"] = 1,
 					},
+				},
+				["opens"] = 1,
+			},
+			["npc:524"] = {
+				["items"] = {
 				},
 				["opens"] = 1,
 			},
@@ -39,7 +44,7 @@ SpanreedDB = {
 				["services"] = {
 					["trainer"] = true,
 				},
-				["t"] = 1764900009,
+				["t"] = 1764900011,
 				["type"] = "Humanoid",
 			},
 			[1250] = {
@@ -55,7 +60,7 @@ SpanreedDB = {
 					["repair"] = true,
 					["vendor"] = true,
 				},
-				["t"] = 1764900007,
+				["t"] = 1764900009,
 				["type"] = "Humanoid",
 			},
 			[299] = {
@@ -67,7 +72,7 @@ SpanreedDB = {
 				["seen"] = {
 					["37:83:130"] = 1,
 				},
-				["t"] = 1764900011,
+				["t"] = 1764900013,
 				["type"] = "Beast",
 			},
 		},
@@ -83,7 +88,7 @@ SpanreedDB = {
 						["skillRank"] = 30,
 					}, -- [1]
 				},
-				["t"] = 1764900010,
+				["t"] = 1764900012,
 				["viewer"] = "Veriwind-Horizon",
 			},
 		},
@@ -92,17 +97,19 @@ SpanreedDB = {
 			[1250] = {
 				["items"] = {
 					[2320] = {
+						["available"] = -1,
 						["limit"] = -1,
 						["price"] = 10,
 						["stack"] = 1,
 					},
 					[6270] = {
+						["available"] = 0,
 						["limit"] = 1,
 						["price"] = 200,
 						["stack"] = 1,
 					},
 				},
-				["t"] = 1764900008,
+				["t"] = 1764900010,
 			},
 		},
 	},
@@ -161,7 +168,7 @@ SpanreedDB = {
 				["GetQuestLogRewardInfo"] = false,
 				["GetQuestsCompleted"] = false,
 				["GetSkillLineInfo"] = false,
-				["GetSpellInfo"] = false,
+				["GetSpellInfo"] = true,
 				["GetTradeSkillInfo"] = false,
 				["GetTradeSkillItemLink"] = false,
 				["GetTrainerServiceCost"] = true,
@@ -217,13 +224,13 @@ SpanreedDB = {
 			["k"] = "logout",
 			["money"] = 123956,
 			["seq"] = 6,
-			["t"] = 1764900012,
+			["t"] = 1764900014,
 			["zone"] = "Elwynn Forest",
 		}, -- [6]
 	},
 	["id"] = "69323ca1ffffffff9474ba98",
 	["nextSeq"] = 7,
 	["probed"] = "1:71309",
-	["savedAt"] = 1764900013,
+	["savedAt"] = 1764900015,
 	["schema"] = 1,
 }

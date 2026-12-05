@@ -24,6 +24,8 @@ function UnitIsDead(unit) return units[unit] and units[unit].dead or false end
 function CheckInteractDistance() return true end
 local gameTime = 100
 function GetTime() return gameTime end
+local spells = { [8613] = "Skinning", [133] = "Fireball" }
+function GetSpellInfo(id) return spells[id] end
 function GetNormalizedRealmName() return "Horizon" end
 function GetRealmName() return "Horizon" end
 function GetMoney() return money end
@@ -91,10 +93,13 @@ fire(f, "QUEST_ACCEPTED", 5, 783)
 local wolf = "Creature-0-4372-0-11-299-00004A1B2C"
 units.npc = { guid = "Creature-0-4372-0-11-1250-00003C4D5E", name = "Drake Lindgren", level = 10 }
 fire(f, "MERCHANT_SHOW")
+merchant[2][5] = 0 -- buy the only copy of the pattern
+fire(f, "MERCHANT_UPDATE")
 units.npc = { guid = "Creature-0-4372-0-11-1103-00005E6F70", name = "Eldrin", level = 12 }
 fire(f, "TRAINER_SHOW")
 units.target = { guid = wolf, name = "Diseased Young Wolf", level = 2, class = "normal", ctype = "Beast", reaction = 2, dead = true }
 fire(f, "PLAYER_TARGET_CHANGED")
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-4372-0-0", 133) -- the killing Fireball is not a loot spell
 lootSlots = {
   { link = "|cff9d9d9d|Hitem:7073::::::::|h[Broken Fang]|h|r", count = 1, guid = wolf },
   { link = "|cffffffff|Hitem:2672::::::::|h[Stringy Wolf Meat]|h|r", count = 2, guid = wolf },
@@ -106,6 +111,11 @@ fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-4372-0-1", 8613)
 gameTime = 111
 lootSlots = { { link = "|cffffffff|Hitem:7286::::::::|h[Black Whelp Scale]|h|r", count = 1, guid = wolf } }
 fire(f, "LOOT_OPENED")
+gameTime = 130
+fire(f, "LOOT_OPENED") -- the skinning window reopened without a new cast
+local boar = "Creature-0-4372-0-11-524-00007B8C9D"
+lootSlots = { { link = nil, count = 0, guid = boar } } -- coins only
+fire(f, "LOOT_OPENED")
 units.target = { guid = "Player-4372-0BEEF000", name = "Ixchel" }
 fire(f, "PLAYER_TARGET_CHANGED")
 units.target = { guid = "Creature-0-4372-0-11-1860-0000AAAAAA", name = "Voidwalker", controlled = true }
@@ -115,17 +125,24 @@ fire(f, "PLAYER_LOGOUT")
 local cat = SpanreedDB.catalog
 local vendor = cat.vendor[1250]
 check("vendor: items by id with price, stack and limited stock", vendor and vendor.items[2320].price == 10
-  and vendor.items[2320].limit == -1 and vendor.items[6270].limit == 1 and vendor.items[6270].price == 200)
+  and vendor.items[2320].limit == -1 and vendor.items[6270].price == 200)
+check("vendor: buying the last copy keeps the stock limit", vendor.items[6270].limit == 1 and vendor.items[6270].available == 0)
 check("vendor: NPC marked as vendor and repairer, with a 0.5% map cell", cat.npc[1250].services.vendor
   and cat.npc[1250].services.repair and cat.npc[1250].seen["37:83:130"] == 1)
 local service = cat.trainer[1103] and cat.trainer[1103].services
 check("trainer: headers skipped; cost, level, skill and item kept", service and #service == 1 and service[1].name == "Brown Linen Pants"
   and service[1].cost == 50 and service[1].level == 5 and service[1].skill == "Tailoring" and service[1].skillRank == 30 and service[1].item == 4343)
 local kill = cat.loot["npc:299"]
-check("loot: kill counted once even when the window reopens", kill and kill.opens == 1 and kill.items[7073].drops == 1
-  and kill.items[2672].total == 2)
-local skin = cat.loot["npc:299|spell:8613"]
-check("loot: skinning the same corpse is its own source", skin and skin.opens == 1 and skin.items[7286].drops == 1)
+local wolfSources = 0
+for key in pairs(cat.loot) do
+  if key:find("npc:299", 1, true) == 1 then wolfSources = wolfSources + 1 end
+end
+check("loot: kill counted once even when the window reopens, and a combat spell is not an opening action",
+  kill and kill.opens == 1 and kill.items[7073].drops == 1 and kill.items[2672].total == 2 and wolfSources == 2)
+local skin = cat.loot["npc:299|Skinning"]
+check("loot: skinning the same corpse is its own source, kept on reopen", skin and skin.opens == 1 and skin.items[7286].drops == 1)
+check("loot: a coins-only window still counts as an opening", cat.loot["npc:524"] and cat.loot["npc:524"].opens == 1
+  and next(cat.loot["npc:524"].items) == nil)
 check("npc: name, level, type and reaction from the target", cat.npc[299].name == "Diseased Young Wolf" and cat.npc[299].minLevel == 2
   and cat.npc[299].type == "Beast" and cat.npc[299].reaction == 2)
 check("npc: players and player-controlled pets stay out", cat.npc[1860] == nil and next(cat.npc, nil) ~= nil
