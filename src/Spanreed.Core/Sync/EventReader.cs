@@ -1,10 +1,16 @@
 using System.Buffers;
+using System.Globalization;
 using System.Text.Json;
+using Spanreed.Core.Catalog;
 using Spanreed.Core.Lua;
 
 namespace Spanreed.Core.Sync;
 
-public sealed record AddonFile(string Source, string Account, IReadOnlyList<SpanreedEvent> Events, long Acked);
+public sealed record AddonFile(string Source, string Account, IReadOnlyList<SpanreedEvent> Events, long Acked)
+{
+    /// <summary>The world catalog generations still in the file, oldest first.</summary>
+    public IReadOnlyList<CatalogGeneration> Catalog { get; init; } = [];
+}
 
 /// <summary>Reads SpanreedDB out of a parsed Spanreed.lua SavedVariables file.</summary>
 public static class EventReader
@@ -33,7 +39,21 @@ public static class EventReader
             }
         }
         events.Sort(static (a, b) => a.Seq.CompareTo(b.Seq));
-        return new AddonFile(source, account, events, db["acked"].AsInt64);
+        return new AddonFile(source, account, events, db["acked"].AsInt64) { Catalog = ReadCatalog(db) };
+    }
+
+    /// <summary>SpanreedDB.catalog = { v = 1, gen = N, gens = { [n] = generation } }. Other versions are skipped.</summary>
+    private static List<CatalogGeneration> ReadCatalog(LuaTable db)
+    {
+        var generations = new List<CatalogGeneration>();
+        if (db["catalog"].AsTable is not { } catalog || catalog["v"].AsInt64 != 1) return generations;
+        foreach (var (key, value) in WorldCatalog.Entries(catalog["gens"].AsTable))
+        {
+            if (value.AsTable is { } data && long.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out long number) && number > 0)
+                generations.Add(new CatalogGeneration(number, data));
+        }
+        generations.Sort(static (a, b) => a.Number.CompareTo(b.Number));
+        return generations;
     }
 
     internal static JsonElement ToJson(LuaTable table)
