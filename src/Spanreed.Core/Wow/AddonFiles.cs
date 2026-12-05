@@ -54,7 +54,7 @@ public static partial class AddonFiles
         Directory.CreateDirectory(dir);
         var iface = install.InterfaceVersion ?? ReadInterface(install) ?? "16001";
         WriteAtomic(Path.Combine(dir, LinkName + ".toc"),
-            $"## Interface: {iface}\n## Title: Spanreed Link\n## Notes: Written by the Spanreed desktop client. Do not edit.\n## Version: 0.1.0\nLink.lua\n");
+            $"## Interface: {iface}\n## Title: Spanreed Link\n## Notes: Written by the Spanreed desktop client. Do not edit.\n## Version: {SpanreedVersion.Value}\nLink.lua\n");
         WriteAtomic(Path.Combine(dir, "Link.lua"), RenderLink(acks, now));
     }
 

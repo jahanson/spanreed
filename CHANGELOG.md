@@ -12,6 +12,11 @@ so each section must state what was actually verified.
   stamps it with the version and the app zip's SHA-256 before signing, so its signature covers every file.
 - Releases now publish when a `Version.props` change merges into `main`; the workflow creates the tag.
 
+### Fixed
+
+- The journal envelope's `softwareVersion` and the generated `Spanreed_Link` TOC were hard-coded to 0.1.0.
+  Both now come from `Version.props` through `SpanreedVersion`, and the C# harness checks it.
+
 ### Verification
 
 - CI passed on Ubuntu (Lua addon test, installer lint with PSScriptAnalyzer 1.25.0, version check) and Windows
