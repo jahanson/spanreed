@@ -69,6 +69,9 @@ internal static class AddonInstallTests
             if (command.ExitCode != 0) throw new IOException("Couldn't create the test directory junction.");
         }
         else Directory.CreateSymbolicLink(redirect, elsewhere.FullName);
+        // Both directories already exist. This checks the transaction's root before staging any files.
+        check("addon install: the AddOns root may be an ordinary directory", AllowsRoot(elsewhere.FullName));
+        check("addon install: the AddOns root cannot be a directory link", !AllowsRoot(redirect));
         Directory.CreateDirectory(Path.Combine(source, "Redirect"));
         File.WriteAllText(Path.Combine(source, "Redirect", "Untouched.lua"), "new data");
         var outsideFile = Path.Combine(elsewhere.FullName, "Untouched.lua");
@@ -77,6 +80,17 @@ internal static class AddonInstallTests
             Error(current)?.Contains(redirect, StringComparison.Ordinal) == true && File.ReadAllText(outsideFile) == "original external data"
             && new DirectoryInfo(redirect).ResolveLinkTarget(returnFinalTarget: true)?.FullName == elsewhere.FullName);
         Directory.Delete(redirect);
+
+        static bool AllowsRoot(string directory)
+        {
+            try
+            {
+                using var transaction = new AddonInstallTransaction(directory);
+                transaction.EnsureDirectory(directory);
+                return true;
+            }
+            catch (IOException ex) when (ex.Message.Contains(directory, StringComparison.Ordinal)) { return false; }
+        }
 
         static void WriteSource(string directory, string version)
         {

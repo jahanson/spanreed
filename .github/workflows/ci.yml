@@ -28,12 +28,8 @@ jobs:
       - name: The app and addon versions are SemVer
         shell: pwsh
         run: |
-          $semver = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          $app = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
-          if ($app -cnotmatch $semver) { throw "Version.props holds '$app', which is not major.minor.patch[-prerelease]." }
-          $addon = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
-          if ($addon -cnotmatch $semver) { throw "Spanreed.toc holds '$addon', which is not major.minor.patch[-prerelease]." }
-          Write-Output "App $app, addon $addon."
+          $plan = ./scripts/Get-ReleasePlan.ps1 -EventName workflow_dispatch
+          Write-Output "App $($plan.App.Version), addon $($plan.Addon.Version)."
       - name: Test push and manual release selection on local Git history
         shell: pwsh
         run: ./tests/release/Test-ReleasePlan.ps1

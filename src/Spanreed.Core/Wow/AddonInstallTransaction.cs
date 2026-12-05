@@ -27,10 +27,8 @@ internal sealed class AddonInstallTransaction : IDisposable
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         if (!string.Equals(full, _root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-        {
             EnsureDirectory(Path.GetDirectoryName(full) ?? throw new IOException($"Addon destination is outside {_root}: {directory}."));
-            RefuseReparsePoint(full);
-        }
+        RefuseReparsePoint(full);
         if (Directory.Exists(full)) return;
         Directory.CreateDirectory(full);
         _newDirectories.Push(full);

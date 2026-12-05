@@ -17,11 +17,14 @@ public readonly partial record struct SemVersion(int Major, int Minor, int Patch
         if (text is null) return false;
         var match = Pattern().Match(text.Trim());
         if (!match.Success) return false;
+        var prerelease = match.Groups[4].Value;
+        if (prerelease.Length > 0 && prerelease.Split('.').Any(id => id.Length > 1 && id[0] == '0' && id.All(char.IsAsciiDigit)))
+            return false;
         version = new SemVersion(
             int.Parse(match.Groups[1].ValueSpan, CultureInfo.InvariantCulture),
             int.Parse(match.Groups[2].ValueSpan, CultureInfo.InvariantCulture),
             int.Parse(match.Groups[3].ValueSpan, CultureInfo.InvariantCulture),
-            match.Groups[4].Success ? match.Groups[4].Value : "");
+            prerelease);
         return true;
     }
 
@@ -44,7 +47,7 @@ public readonly partial record struct SemVersion(int Major, int Minor, int Patch
             if (leftNumeric != rightNumeric) return leftNumeric ? -1 : 1;
             if (leftNumeric)
             {
-                // Numeric identifiers have no upper bound. Keep accepting previously parsed zero-padded values.
+                // Comparing significant digits avoids an integer size limit.
                 var leftDigits = a[i].AsSpan().TrimStart('0');
                 var rightDigits = b[i].AsSpan().TrimStart('0');
                 c = leftDigits.Length.CompareTo(rightDigits.Length);

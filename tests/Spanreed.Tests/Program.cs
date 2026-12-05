@@ -303,6 +303,10 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     Check("semver: build metadata is ignored, malformed versions are refused",
         SemVersion.Parse("1.0.0+abc") == SemVersion.Parse("1.0.0") && !SemVersion.TryParse("1.2", out _)
         && !SemVersion.TryParse("01.2.3", out _) && !SemVersion.TryParse("1.2\u0663.0", out _));
+    foreach (var invalid in new[] { "1.0.0-01", "1.0.0-rc.00", "1.0.0-rc.01.final+001" })
+        Check($"semver: rejects the zero-padded numeric prerelease in {invalid}", !SemVersion.TryParse(invalid, out _));
+    Check("semver: allows a single zero, zeros in mixed identifiers, and zero-padded build metadata",
+        SemVersion.TryParse("1.0.0-0.01a.00-7+001", out var validZeros) && validZeros.Prerelease == "0.01a.00-7");
     var largePrerelease = SemVersion.Parse("1.0.0-rc.10000000000000000000");
     Check("semver: large numeric prerelease identifiers keep numeric precedence",
         SemVersion.Parse("1.0.0-rc.9999999999999999999") < largePrerelease

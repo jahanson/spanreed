@@ -29,7 +29,9 @@ function Get-ProductPlan([string]$Path, [string]$Prefix, [scriptblock]$ReadVersi
         $previous = (git show "${Before}:$Path") -join "`n"
         if ($version -ceq (& $ReadVersion $previous)) { return [pscustomobject]@{ Version = $version; Publish = $false } }
     }
-    if ($version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
+    # A purely numeric prerelease identifier can start with zero only if it is exactly "0".
+    $identifier = '(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+    if ($version -cnotmatch "^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-$identifier(?:\.$identifier)*)?$") {
         throw "$Path holds '$version', which is not major.minor.patch[-prerelease]."
     }
     # Released versions before the split use the same tag for both products.

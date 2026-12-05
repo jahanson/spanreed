@@ -16,6 +16,17 @@ function Assert-Plan([string]$Case, [string]$Before, [string]$AppVersion, [strin
     Write-Output "PASS $Case"
 }
 
+function Assert-VersionRejected([string]$Before, [string]$Path, [string]$Version) {
+    $eventName = if ($Before) { 'push' } else { 'workflow_dispatch' }
+    $reason = $null
+    try { $null = & $selector -EventName $eventName -Before $Before }
+    catch { $reason = $_.Exception.Message }
+    if (-not $reason -or -not $reason.Contains("$Path holds '$Version'")) {
+        throw "Expected $eventName to reject '$Version' in $Path. Got '$reason'."
+    }
+    Write-Output "PASS $eventName rejects '$Version' in $Path"
+}
+
 Push-Location -LiteralPath $repo.FullName
 try {
     git init -q
@@ -62,6 +73,22 @@ try {
     Assert-Plan -Case 'app tag leaves the same addon version eligible' -AddonVersion '0.4.0'
     git tag addon-v0.4.0
     Assert-Plan -Case 'an addon tag prevents a duplicate addon release'
+
+    $beforePrerelease = git rev-parse HEAD
+    Set-Content $app '<Project><PropertyGroup><Version>0.5.0-01alpha.rc.0</Version></PropertyGroup></Project>'
+    Set-Content $addon '## Version: 0.5.0-alpha-01.10'
+    git commit -qam 'Canonical prerelease identifiers'
+    Assert-Plan -Case 'numeric and alphanumeric prerelease identifiers' -Before $beforePrerelease -AppVersion '0.5.0-01alpha.rc.0' -AddonVersion '0.5.0-alpha-01.10'
+    $validPrerelease = git rev-parse HEAD
+
+    Set-Content $addon '## Version: 0.5.0-rc.01.2'
+    git commit -qam 'Invalid addon numeric prerelease'
+    Assert-VersionRejected -Before $validPrerelease -Path $addon -Version '0.5.0-rc.01.2'
+
+    Set-Content $addon '## Version: 0.5.0-alpha-01.10'
+    Set-Content $app '<Project><PropertyGroup><Version>0.5.0-00</Version></PropertyGroup></Project>'
+    git commit -qam 'Invalid app numeric prerelease'
+    Assert-VersionRejected -Path $app -Version '0.5.0-00'
 }
 finally {
     Pop-Location
