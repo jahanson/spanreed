@@ -131,13 +131,6 @@ jobs:
           # don't restore signing executables from an Actions cache.
           cache-dependencies: false
 
-      - name: Restore the repository NuGet.Config
-        if: always()
-        shell: pwsh
-        run: |
-          $saved = Join-Path $env:RUNNER_TEMP 'NuGet.Config.repository'
-          if (Test-Path -LiteralPath $saved) { Move-Item -LiteralPath $saved -Destination NuGet.Config -Force }
-
       - name: Verify Authenticode, publisher, timestamp and version
         shell: pwsh
         env:
@@ -163,6 +156,58 @@ jobs:
           Compress-Archive -Path artifacts/publish/* -DestinationPath "dist/spanreed-$env:RELEASE_VERSION-win-x64.zip"
           # The addon zip holds the Spanreed folder, so it extracts straight into Interface\AddOns.
           Compress-Archive -Path addon/Spanreed -DestinationPath "dist/spanreed-addon-$env:RELEASE_VERSION.zip"
+      # The installer carries this release's version and app zip hash, so its signature covers the zip.
+      - name: Stamp the installer with the version and the app zip's SHA-256
+        shell: pwsh
+        run: |
+          $zip = "dist/spanreed-$env:RELEASE_VERSION-win-x64.zip"
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $source = Get-Content -Raw -LiteralPath scripts/Install-Spanreed.ps1
+          foreach ($token in "'__SPANREED_VERSION__'", "'__SPANREED_ZIP_SHA256__'") {
+              if ([regex]::Matches($source, [regex]::Escape($token)).Count -ne 1) { throw "The installer must hold $token exactly once." }
+          }
+          $stamped = $source.Replace("'__SPANREED_VERSION__'", "'$env:RELEASE_VERSION'").Replace("'__SPANREED_ZIP_SHA256__'", "'$hash'")
+          [IO.File]::WriteAllText((Join-Path $env:GITHUB_WORKSPACE 'dist/Install-Spanreed.ps1'), $stamped, [Text.UTF8Encoding]::new($false))
+      - name: Sign the installer and timestamp the signature
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\Install-Spanreed.ps1
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+          cache-dependencies: false
+
+      - name: Restore the repository NuGet.Config
+        if: always()
+        shell: pwsh
+        run: |
+          $saved = Join-Path $env:RUNNER_TEMP 'NuGet.Config.repository'
+          if (Test-Path -LiteralPath $saved) { Move-Item -LiteralPath $saved -Destination NuGet.Config -Force }
+
+      - name: Verify the installer's signature, publisher and stamped values
+        shell: pwsh
+        env:
+          EXPECTED_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          $installer = 'dist/Install-Spanreed.ps1'
+          $sig = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($sig.Status -ne 'Valid' -or $null -eq $sig.TimeStamperCertificate) { throw "Invalid or untimestamped installer signature ($($sig.Status))." }
+          $publisher = $sig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+          if ($publisher -cne $env:EXPECTED_PUBLISHER) { throw "Unexpected installer publisher: $publisher" }
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $installer).Path, [ref]$null, [ref]$errors)
+          if ($errors.Count -ne 0) { throw 'The signed installer does not parse.' }
+          $hash = (Get-FileHash -LiteralPath "dist/spanreed-$env:RELEASE_VERSION-win-x64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $text = Get-Content -Raw -LiteralPath $installer
+          if (-not $text.Contains("`$zipSha256 = '$hash'") -or -not $text.Contains("`$releaseVersion = '$env:RELEASE_VERSION'")) {
+              throw 'The signed installer does not carry this release''s version and zip hash.'
+          }
+          Write-Output "Install-Spanreed.ps1 signed by $publisher for $env:RELEASE_VERSION, zip $hash."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-win-x64
@@ -191,7 +236,7 @@ jobs:
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         shell: bash
         run: |
-          assets=("spanreed-$VERSION-win-x64.zip" "spanreed-addon-$VERSION.zip")
+          assets=("spanreed-$VERSION-win-x64.zip" "spanreed-addon-$VERSION.zip" "Install-Spanreed.ps1")
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
           # The draft names a tag that does not exist yet; publishing creates it on the tested commit.

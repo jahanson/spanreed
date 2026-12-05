@@ -44,5 +44,8 @@ dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-resto
 - No version bumps, releases, signing or release-workflow changes without an explicit publication request
   from the maintainer. Merging a `Version.props` change into `main` publishes a signed release (see
   RELEASING.md and SIGNING.md); never push `v*` tags by hand.
+- `scripts/Install-Spanreed.ps1` is the unsigned installer source. Keep it ASCII-only and clean under
+  PSScriptAnalyzer's default rules and `CodeFormatting` (CI checks both). Its two `__SPANREED_*__`
+  placeholders must each appear exactly once: the release workflow stamps them and signs the result.
 - Work on a branch and open a pull request; don't push to `main` directly.
 - Use US English in code, docs and commit messages.

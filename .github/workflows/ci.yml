@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   addon:
-    name: Addon (Lua 5.1) and version
+    name: Addon (Lua 5.1), installer lint and version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +33,16 @@ jobs:
           }
           $toc = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
           if ($toc -cne $version) { throw "Spanreed.toc says '$toc' but Version.props says '$version'." }
+      # The installer is signed during the release, so it has to be clean before it gets there.
+      - name: Lint the installer (PSScriptAnalyzer default rules and CodeFormatting)
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+          $path = 'scripts/Install-Spanreed.ps1'
+          $findings = @(Invoke-ScriptAnalyzer -Path $path) + @(Invoke-ScriptAnalyzer -Path $path -Settings CodeFormatting)
+          $findings | Format-Table RuleName, Line, Message -AutoSize -Wrap | Out-String -Width 200 | Write-Output
+          if ($findings.Count -ne 0) { throw "PSScriptAnalyzer reported $($findings.Count) finding(s)." }
+          if ((Get-Content -Raw -LiteralPath $path) -match '[^\x00-\x7F]') { throw 'Keep the installer ASCII-only.' }
       - name: Install Lua 5.1
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.1
       - name: Run the addon under a stubbed WoW API

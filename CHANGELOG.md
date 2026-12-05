@@ -4,6 +4,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
 so each section must state what was actually verified.
 
+## [Unreleased]
+
+### Added
+
+- Signed per-user installer, `Install-Spanreed.ps1`, published with each release. The release workflow
+  stamps it with the version and the app zip's SHA-256 before signing, so its signature covers every file.
+- Releases now publish when a `Version.props` change merges into `main`; the workflow creates the tag.
+
 ## [0.1.0] - 2026-12-04
 
 First walking skeleton.
