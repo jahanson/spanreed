@@ -254,13 +254,18 @@ public sealed partial class MainWindow : Window
 
     private void Restart(string folder)
     {
-        var start = new ProcessStartInfo(Path.Combine(folder, "Spanreed.exe")) { WorkingDirectory = folder, UseShellExecute = false };
         try
         {
-            Process.Start(start)?.Dispose();
-            Close();
+            if (AppInstallLayout.Detect(folder)?.IsCurrentReady() != true)
+            {
+                ShowNotice(InfoBarSeverity.Warning, "Couldn't restart", "The updated app is missing required files. Check for updates to repair it.");
+                return;
+            }
+            var start = new ProcessStartInfo(Path.Combine(folder, "Spanreed.exe")) { WorkingDirectory = folder, UseShellExecute = false };
+            using var process = Process.Start(start);
+            if (process is not null) Close();
         }
-        catch (System.ComponentModel.Win32Exception ex)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
         {
             ShowNotice(InfoBarSeverity.Error, "Couldn't restart", ex.Message);
         }

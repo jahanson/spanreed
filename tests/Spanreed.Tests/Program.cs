@@ -182,6 +182,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         File.Copy(Fixture("addon-output.lua"), svFile);
 
         var sourceAddon = Path.Combine(FindRepoRoot(), "addon", "Spanreed");
+        AddonInstallTests.Run(temp.FullName, Check);
         AddonFiles.Install(install, sourceAddon, new Dictionary<string, long>());
         var toc = File.ReadAllText(Path.Combine(install.AddOnsPath, "Spanreed", "Spanreed.toc"));
         Check("install: TOC stamped with the install's interface number", toc.Contains("## Interface: 16001", StringComparison.Ordinal));
@@ -289,6 +290,11 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     Check("semver: build metadata is ignored, malformed versions are refused",
         SemVersion.Parse("1.0.0+abc") == SemVersion.Parse("1.0.0") && !SemVersion.TryParse("1.2", out _)
         && !SemVersion.TryParse("01.2.3", out _) && !SemVersion.TryParse("1.2\u0663.0", out _));
+    var largePrerelease = SemVersion.Parse("1.0.0-rc.10000000000000000000");
+    Check("semver: large numeric prerelease identifiers keep numeric precedence",
+        SemVersion.Parse("1.0.0-rc.9999999999999999999") < largePrerelease
+        && largePrerelease < SemVersion.Parse("1.0.0-rc.10000000000000000001")
+        && largePrerelease < SemVersion.Parse("1.0.0-rc.0nightly"));
 
     var temp = Directory.CreateTempSubdirectory("spanreed-updates-");
     try
@@ -310,12 +316,16 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         // the Spanreed build under test is a prerelease.
         var versionedAssembly = Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "System.Runtime.dll");
         var appVersion = SemVersion.Parse(System.Diagnostics.FileVersionInfo.GetVersionInfo(versionedAssembly).ProductVersion!);
-        byte[] AppZip()
+        byte[] AppZip(string entryAssembly)
         {
             var src = Directory.CreateTempSubdirectory("spanreed-app-src-");
             File.WriteAllText(Path.Combine(src.FullName, "Spanreed.exe"), "exe");
-            File.Copy(versionedAssembly, Path.Combine(src.FullName, "Spanreed.dll"));
+            File.Copy(entryAssembly, Path.Combine(src.FullName, "Spanreed.dll"));
             File.WriteAllText(Path.Combine(src.FullName, "Spanreed.Core.dll"), "core");
+            foreach (var file in new[] { "Spanreed.deps.json", "Spanreed.runtimeconfig.json", "Spanreed.pri",
+                "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll",
+                "Microsoft.ui.xaml.dll", "Microsoft.WinUI.dll", "WinRT.Runtime.dll", "Microsoft.WindowsAppRuntime.dll" })
+                File.WriteAllText(Path.Combine(src.FullName, file), file);
             var zip = Path.Combine(temp.FullName, Guid.NewGuid().ToString("N") + ".zip");
             ZipFile.CreateFromDirectory(src.FullName, zip);
             src.Delete(recursive: true);
@@ -329,7 +339,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         var addonGood = AddonZip("0.2.1");
         var addonBeta = AddonZip("0.3.0-beta.1");
         var addonExtra = AddonZip("0.2.2", extraTopLevel: true);
-        var appZip = AppZip();
+        var appZip = AppZip(versionedAssembly);
         const string Base = "https://github.com/jahanson/spanreed/releases/download/";
         var handler = new ReleaseHandler();
         handler.Files[Base + "addon-v0.2.1/spanreed-addon-0.2.1.zip"] = addonGood;
@@ -455,6 +465,8 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         File.WriteAllText(Path.Combine(portable.FullName, "Spanreed.exe"), "portable");
         Check("app update: a manually extracted version folder has no installer launcher", AppInstallLayout.Detect(portable.FullName) is null);
         var appRelease = releases.Single(r => r.Tag == $"app-v{appVersion}");
+        var secondAppZip = AppZip(typeof(SpanreedVersion).Assembly.Location);
+        await AppInstallTests.RunAsync(Check, handler, appRelease, secondAppZip, Installer(SpanreedVersion.Value, Sha(secondAppZip)));
         await MixedUpdateTests.RunAsync(Check, handler, appRelease, good);
         async Task<string?> Refusal(ReleaseInfo release, Func<string, string?> publisherOf)
         {
@@ -605,11 +617,14 @@ sealed class ReleaseHandler : HttpMessageHandler
     public List<string> UserAgents { get; } = [];
     public int Requests { get; private set; }
     public Action<string>? BeforeResponse { get; set; }
+    public Func<string, HttpContent?>? ContentFor { get; set; }
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         Requests++;
         BeforeResponse?.Invoke(request.RequestUri!.ToString());
         UserAgents.Add(request.Headers.UserAgent.ToString());
+        if (ContentFor?.Invoke(request.RequestUri!.AbsoluteUri) is { } content)
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         return Task.FromResult(Files.TryGetValue(request.RequestUri!.ToString(), out var bytes)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
             : new HttpResponseMessage(HttpStatusCode.NotFound));

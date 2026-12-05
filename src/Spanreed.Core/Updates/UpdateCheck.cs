@@ -52,7 +52,7 @@ public sealed class UpdateCheck(ReleaseFeed feed, SyncEngine engine, string cach
                             notes.Add($"Spanreed {newest} is installed and starts the next time you open Spanreed.");
                     }
                     // The version directory may have been committed before a locked launcher could be replaced.
-                    AppUpdater.WriteLauncher(layout.Root, newest);
+                    AppUpdater.ReconcileLauncher(layout);
                 }
                 else if (layout is not null && app.Version > running)
                 {

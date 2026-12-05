@@ -25,17 +25,21 @@ installer.
 2. Open a PR and let CI pass.
 3. Only after publication is authorized, merge it into `main`.
 
-Merging a version change into `main` is the publication trigger: nobody pushes a tag. The workflow creates
-each tag on the tested commit when it publishes that release. A version that already has a tag is skipped,
-so re-running the workflow cannot release it twice. To retry a failed release, fix the cause on `main` and run
-the Release workflow from `main` (`workflow_dispatch`).
+On a push to `main`, the workflow compares the version values before the first pushed commit and after the
+last. Changing only the addon's interface number or notes leaves its release untouched. An app-only bump
+can publish only the app, even if an earlier addon release failed. The same rule applies to an addon-only bump.
+The workflow creates each tag on the tested commit when it publishes the release.
+
+To retry a failed release, fix the cause on `main` and run the Release workflow from `main`
+(`workflow_dispatch`). A manual dispatch considers both versions and skips any with an existing product or
+legacy tag.
 
 ## Workflow
 
 `.github/workflows/release.yml` runs four jobs:
 
-1. **version** (Ubuntu): the run is on `main`; both versions are valid SemVer; for each product whose version
-   has no tag yet, its changelog has a section for that version, which becomes the release notes.
+1. **version** (Ubuntu) selects the products eligible for this event. For each selected version without
+   a release tag, it validates the version and reads its changelog section for the release notes.
 2. **windows** (app only, `release` environment, OIDC): locked restore, C# tests, self-contained win-x64
    publish, then Azure Artifact Signing of `Spanreed.exe`, `Spanreed.dll` and `Spanreed.Core.dll` (SHA-256,
    RFC 3161 timestamp). It requires valid timestamped signatures from the expected publisher and the source

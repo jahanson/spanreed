@@ -125,40 +125,50 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
     /// <returns>The file's SHA-256, lowercase hex.</returns>
     public async Task<string> DownloadAssetAsync(ReleaseInfo release, ReleaseAsset asset, string path, CancellationToken ct = default)
     {
-        var expected = asset.Sha256 ?? await ChecksumFromSumsAsync(release, asset.Name, ct).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"{release.Tag} publishes no SHA-256 for {asset.Name}.");
-        string actual;
+        // ResponseHeadersRead ends HttpClient's own timeout when the headers arrive.
+        // Give this asset a deadline that also covers reading and saving the response body.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(http.Timeout);
+        var transferToken = deadline.Token;
         try
         {
-            using (var request = new HttpRequestMessage(HttpMethod.Get, asset.Url))
+            var expected = asset.Sha256 ?? await ChecksumFromSumsAsync(release, asset.Name, transferToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"{release.Tag} publishes no SHA-256 for {asset.Name}.");
+            using var request = new HttpRequestMessage(HttpMethod.Get, asset.Url);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+            AddUserAgent(request);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, transferToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await using var source = await response.Content.ReadAsStreamAsync(transferToken).ConfigureAwait(false);
+            var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
+            try
             {
-                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
-                AddUserAgent(request);
-                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await using var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
+                await using var output = target;
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 var buffer = new byte[81920];
                 long total = 0;
                 int read;
-                while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                while ((read = await source.ReadAsync(buffer, transferToken).ConfigureAwait(false)) > 0)
                 {
                     total += read;
                     if (total > MaxDownloadBytes) throw new InvalidOperationException($"{asset.Name} is larger than expected.");
                     hash.AppendData(buffer, 0, read);
-                    await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    await output.WriteAsync(buffer.AsMemory(0, read), transferToken).ConfigureAwait(false);
                 }
-                actual = Convert.ToHexStringLower(hash.GetHashAndReset());
+                var actual = Convert.ToHexStringLower(hash.GetHashAndReset());
+                if (!string.Equals(actual, expected, StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Checksum mismatch for {asset.Name}: the download is not the file {release.Tag} published.");
+                return actual;
             }
-            if (!string.Equals(actual, expected, StringComparison.Ordinal))
-                throw new InvalidOperationException($"Checksum mismatch for {asset.Name}: the download is not the file {release.Tag} published.");
-            return actual;
+            catch
+            {
+                File.Delete(path);
+                throw;
+            }
         }
-        catch
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            File.Delete(path);
-            throw;
+            throw new HttpRequestException($"Download timed out for {asset.Name}.", ex);
         }
     }
 

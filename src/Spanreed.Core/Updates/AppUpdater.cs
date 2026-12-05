@@ -12,6 +12,11 @@ namespace Spanreed.Core.Updates;
 /// </summary>
 public sealed record AppInstallLayout(string Root, SemVersion Current)
 {
+    // Required by the self-contained WinUI entry point, including pre-split releases.
+    private static readonly string[] LaunchFiles = ["Spanreed.exe", "Spanreed.dll", "Spanreed.Core.dll",
+        "Spanreed.deps.json", "Spanreed.runtimeconfig.json", "Spanreed.pri", "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll",
+        "Microsoft.ui.xaml.dll", "Microsoft.WinUI.dll", "WinRT.Runtime.dll", "Microsoft.WindowsAppRuntime.dll"];
+
     public static AppInstallLayout? Detect(string appDirectory)
     {
         var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(appDirectory));
@@ -24,17 +29,42 @@ public sealed record AppInstallLayout(string Root, SemVersion Current)
 
     public string VersionDirectory(SemVersion version) => Path.Combine(Root, "v" + version);
 
-    /// <summary>The newest version folder that holds Spanreed.exe, prereleases included.</summary>
+    public bool IsCurrentReady() => HasLaunchFiles(VersionDirectory(Current), Current);
+
+    internal static bool IsLaunchFile(string name) => LaunchFiles.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    internal static bool HasLaunchFiles(string directory, SemVersion version)
+    {
+        try
+        {
+            return LaunchFiles.All(name => new FileInfo(Path.Combine(directory, name)).Length > 0)
+                && ReportedVersion(directory) == version.ToString();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+    }
+
+    internal static string? ReportedVersion(string directory) =>
+        FileVersionInfo.GetVersionInfo(Path.Combine(directory, "Spanreed.dll")).ProductVersion?.Split('+')[0];
+
+    /// <summary>The newest installed version with its entry point and launch dependencies, prereleases included.</summary>
     public SemVersion? NewestInstalled()
     {
         SemVersion? newest = null;
         foreach (var dir in Directory.EnumerateDirectories(Root, "v*"))
         {
-            if (SemVersion.TryParse(Path.GetFileName(dir)[1..], out var v) && File.Exists(Path.Combine(dir, "Spanreed.exe"))
-                && (newest is null || v > newest.Value))
+            var name = Path.GetFileName(dir);
+            if (SemVersion.TryParse(name[1..], out var v) && name == "v" + v && (newest is null || v > newest.Value)
+                && HasLaunchFiles(dir, v))
                 newest = v;
         }
         return newest;
+    }
+
+    /// <summary>Optional startup handoff. The current app can run even when its parent cannot be listed.</summary>
+    public string? NewerForHandoff()
+    {
+        try { return NewestInstalled() is { } newest && newest > Current ? VersionDirectory(newest) : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 }
 
@@ -60,13 +90,11 @@ public static partial class AppUpdater
     {
         if (release.Product != ReleaseProduct.App) throw new ArgumentException("Not an app release.", nameof(release));
         var destination = layout.VersionDirectory(release.Version);
-        if (File.Exists(Path.Combine(destination, "Spanreed.exe")))
+        if (AppInstallLayout.HasLaunchFiles(destination, release.Version))
         {
-            WriteLauncher(layout.Root, release.Version);
+            ReconcileLauncher(layout);
             return destination;
         }
-        if (Directory.Exists(destination)) throw new InvalidOperationException($"{destination} exists but holds no Spanreed.exe; remove it to update.");
-
         var stage = Path.Combine(layout.Root, ".update-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
         try
@@ -95,16 +123,82 @@ public static partial class AppUpdater
                 if (!string.Equals(publisher, ExpectedPublisher, StringComparison.Ordinal))
                     throw new InvalidOperationException($"{name} in {release.Tag} is not signed by {ExpectedPublisher} ({publisher ?? "no valid signature"}).");
             }
-            var reported = FileVersionInfo.GetVersionInfo(Path.Combine(payload, "Spanreed.dll")).ProductVersion?.Split('+')[0];
+            var reported = AppInstallLayout.ReportedVersion(payload);
             if (!string.Equals(reported, release.Version.ToString(), StringComparison.Ordinal))
                 throw new InvalidOperationException($"Spanreed.dll in {release.Tag} reports {reported ?? "no version"}.");
-            Directory.Move(payload, destination);
-            WriteLauncher(layout.Root, release.Version);
+            if (!AppInstallLayout.HasLaunchFiles(payload, release.Version))
+                throw new InvalidOperationException($"The app zip in {release.Tag} is missing files required to start Spanreed.");
+            Publish(layout, release.Version, payload);
             return destination;
         }
         finally
         {
             if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
+        }
+    }
+
+    // Only the final on-disk comparison, repair and publication are serialized across processes.
+    private static void Publish(AppInstallLayout layout, SemVersion version, string payload)
+    {
+        var destination = layout.VersionDirectory(version);
+        WithInstallLock(layout.Root, () =>
+        {
+            try { Directory.Move(payload, destination); }
+            catch (IOException) when (Directory.Exists(destination))
+            {
+                // A concurrent installer can have published this exact version. A partial copy can
+                // be repaired from the same verified package without replacing any existing file.
+                CompleteExisting(payload, destination);
+            }
+            WriteNewestLauncher(layout);
+        });
+    }
+
+    private static void WithInstallLock(string root, Action operation)
+    {
+        var key = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        if (OperatingSystem.IsWindows()) key = key.ToUpperInvariant();
+        var name = "Spanreed.AppInstall." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        using var mutex = new Mutex(false, name, new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false });
+        try { mutex.WaitOne(); }
+        catch (AbandonedMutexException) { /* Recheck the files left by the previous owner. */ }
+        try { operation(); }
+        finally { mutex.ReleaseMutex(); }
+    }
+
+    private static void CompleteExisting(string payload, string destination)
+    {
+        void RejectLink(string path)
+        {
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException($"Cannot repair {destination} through a link: {path}.");
+        }
+
+        RejectLink(destination);
+        foreach (var directory in Directory.EnumerateDirectories(payload, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(destination, Path.GetRelativePath(payload, directory));
+            if (Directory.Exists(target)) RejectLink(target);
+        }
+        var missing = new List<(string Source, string Target)>();
+        foreach (var source in Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(destination, Path.GetRelativePath(payload, source));
+            if (!File.Exists(target))
+            {
+                missing.Add((source, target));
+                continue;
+            }
+            RejectLink(target);
+            using var expected = File.OpenRead(source);
+            using var existing = File.OpenRead(target);
+            if (expected.Length != existing.Length || !SHA256.HashData(expected).AsSpan().SequenceEqual(SHA256.HashData(existing)))
+                throw new IOException($"{target} differs from the verified release. Move the damaged version folder aside and retry.");
+        }
+        foreach (var (source, target) in missing.OrderBy(file => AppInstallLayout.IsLaunchFile(Path.GetRelativePath(payload, file.Source))))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Move(source, target);
         }
     }
 
@@ -139,12 +233,16 @@ public static partial class AppUpdater
     [GeneratedRegex(@"^\$zipSha256 = '([0-9a-f]{64})'\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex StampedSha256();
 
-    /// <summary>Points InstallRoot\bin\spanreed.cmd at a version, as the installer writes it, if the installer made one.</summary>
-    public static void WriteLauncher(string root, SemVersion version)
+    /// <summary>Reconciles the installer launcher after finding a previously installed version.</summary>
+    internal static void ReconcileLauncher(AppInstallLayout layout) =>
+        WithInstallLock(layout.Root, () => WriteNewestLauncher(layout));
+
+    private static void WriteNewestLauncher(AppInstallLayout layout)
     {
-        var bin = Path.Combine(root, "bin");
+        var bin = Path.Combine(layout.Root, "bin");
         var command = Path.Combine(bin, "spanreed.cmd");
         if (!File.Exists(command)) return;
+        var version = layout.NewestInstalled() ?? throw new InvalidOperationException($"No runnable Spanreed version remains in {layout.Root}.");
         var folder = "v" + version;
         var start = $"start \"\" /D \"%~dp0..\\{folder}\" \"%~dp0..\\{folder}\\Spanreed.exe\" %*";
         // The installer and updater use different comments for the same launcher.

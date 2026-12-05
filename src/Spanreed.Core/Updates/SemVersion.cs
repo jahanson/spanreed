@@ -39,9 +39,21 @@ public readonly partial record struct SemVersion(int Major, int Minor, int Patch
         var b = other.Prerelease.Split('.');
         for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
         {
-            bool an = long.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out long x);
-            bool bn = long.TryParse(b[i], NumberStyles.None, CultureInfo.InvariantCulture, out long y);
-            c = an && bn ? x.CompareTo(y) : an ? -1 : bn ? 1 : string.CompareOrdinal(a[i], b[i]);
+            bool leftNumeric = a[i].All(char.IsAsciiDigit);
+            bool rightNumeric = b[i].All(char.IsAsciiDigit);
+            if (leftNumeric != rightNumeric) return leftNumeric ? -1 : 1;
+            if (leftNumeric)
+            {
+                // Numeric identifiers have no upper bound. Keep accepting previously parsed zero-padded values.
+                var leftDigits = a[i].AsSpan().TrimStart('0');
+                var rightDigits = b[i].AsSpan().TrimStart('0');
+                c = leftDigits.Length.CompareTo(rightDigits.Length);
+                if (c == 0) c = leftDigits.SequenceCompareTo(rightDigits);
+            }
+            else
+            {
+                c = string.CompareOrdinal(a[i], b[i]);
+            }
             if (c != 0) return Math.Sign(c);
         }
         return a.Length.CompareTo(b.Length);

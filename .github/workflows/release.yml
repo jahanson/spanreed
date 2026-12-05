@@ -19,6 +19,7 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   version:
@@ -36,16 +37,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Each version is SemVer, has release notes, and has no tag yet
+      # After a force push, the previous tip can be outside the history fetched by checkout.
+      - name: Fetch the previous main commit if needed
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE"
+      - name: Select changed versions (or retry unreleased versions on dispatch) and read their notes
         id: tag
         shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'Releases run only from main.' }
-          function Assert-SemVer([string]$Version, [string]$Source) {
-              if ($Version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
-                  throw "$Source holds '$Version', which is not major.minor.patch[-prerelease]."
-              }
-          }
           # Release notes are that version's section of the product's changelog; a release without one stops here.
           function Write-Notes([string]$Changelog, [string]$Version, [string]$Path) {
               $notes = [System.Collections.Generic.List[string]]::new()
@@ -58,21 +63,14 @@ jobs:
               if ($text.Length -eq 0) { throw "$Changelog has no section for $Version." }
               Set-Content -LiteralPath $Path -Value $text
           }
-          # fetch-depth 0 brings every tag. Its own tag, or a pre-split v<version> tag, means already released.
-          function Test-Released([string]$Prefix, [string]$Version) {
-              [bool](git tag --list "$Prefix$Version") -or [bool](git tag --list "v$Version")
-          }
           New-Item -ItemType Directory -Force -Path notes | Out-Null
-
-          $app = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
-          Assert-SemVer $app 'Version.props'
-          $appRelease = -not (Test-Released 'app-v' $app)
-          if ($appRelease) { Write-Notes CHANGELOG.md $app notes/release-notes.md } else { Write-Output "App $app is already released." }
-
-          $addon = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
-          Assert-SemVer $addon 'Spanreed.toc'
-          $addonRelease = -not (Test-Released 'addon-v' $addon)
-          if ($addonRelease) { Write-Notes addon/CHANGELOG.md $addon notes/addon-release-notes.md } else { Write-Output "Addon $addon is already released." }
+          $plan = ./scripts/Get-ReleasePlan.ps1 -EventName $env:GITHUB_EVENT_NAME -Before $env:BEFORE
+          $app = $plan.App.Version
+          $addon = $plan.Addon.Version
+          $appRelease = $plan.App.Publish
+          $addonRelease = $plan.Addon.Publish
+          if ($appRelease) { Write-Notes CHANGELOG.md $app notes/release-notes.md }
+          if ($addonRelease) { Write-Notes addon/CHANGELOG.md $addon notes/addon-release-notes.md }
 
           "version=$app" >> $env:GITHUB_OUTPUT
           "prerelease=$($app.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT

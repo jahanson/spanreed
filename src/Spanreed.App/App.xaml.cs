@@ -31,9 +31,8 @@ public partial class App : Application
     {
         var arguments = Environment.GetCommandLineArgs().Skip(1).ToList();
         if (arguments.Contains("--no-handoff", StringComparer.OrdinalIgnoreCase)) return false;
-        var layout = AppInstallLayout.Detect(AppContext.BaseDirectory);
-        if (layout?.NewestInstalled() is not { } newest || newest <= layout.Current) return false;
-        var folder = layout.VersionDirectory(newest);
+        var folder = AppInstallLayout.Detect(AppContext.BaseDirectory)?.NewerForHandoff();
+        if (folder is null) return false;
         var start = new ProcessStartInfo(Path.Combine(folder, "Spanreed.exe")) { WorkingDirectory = folder, UseShellExecute = false };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         try

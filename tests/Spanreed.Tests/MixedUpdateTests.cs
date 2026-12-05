@@ -6,7 +6,7 @@ using Spanreed.Core.Wow;
 
 internal static class MixedUpdateTests
 {
-    private enum Failure { Copy, Checksum, ReadToc }
+    private enum Failure { Copy, Checksum, ReadToc, StalledBody }
 
     internal static async Task RunAsync(Action<string, bool> check, ReleaseHandler fixtures, ReleaseInfo app, ReleaseInfo addon)
     {
@@ -22,6 +22,11 @@ internal static class MixedUpdateTests
             var appEntry = all.Single(r => (string?)r!["tag_name"] == app.Tag)!.DeepClone();
             handler.Files[listing] = Encoding.UTF8.GetBytes(new JsonArray(appEntry, addonEntry).ToJsonString());
             using var http = new HttpClient(handler);
+            if (failure == Failure.StalledBody)
+            {
+                http.Timeout = TimeSpan.FromSeconds(1);
+                handler.ContentFor = url => url == addon.Payload!.Url.AbsoluteUri ? new StreamContent(new StalledStream()) : null;
+            }
             var temp = Directory.CreateTempSubdirectory("spanreed-mixed-update-");
             try
             {
@@ -46,11 +51,13 @@ internal static class MixedUpdateTests
                 check($"mixed update: addon {failure} failure preserves the installed app and restart action",
                     File.Exists(Path.Combine(ready, "Spanreed.exe")) && result.RestartFolder == ready
                     && File.ReadAllText(launcher).Contains($@"v{app.Version}\Spanreed.exe", StringComparison.Ordinal));
-                if (failure == Failure.Checksum)
+                if (failure is Failure.Checksum or Failure.StalledBody)
                 {
-                    check("mixed update: bad addon checksum is reported once and neither game folder changes",
-                        result.Errors is [var error] && error.Contains("Checksum mismatch", StringComparison.Ordinal)
-                        && result.UpdatedInstalls.Count == 0 && AddonUpdater.NeedsUpdate(first, addon.Version) && AddonUpdater.NeedsUpdate(second, addon.Version));
+                    var message = failure == Failure.Checksum ? "Checksum mismatch" : "timed out";
+                    check($"mixed update: {failure} is reported once, cleans up the download and leaves both folders ready to retry",
+                        result.Errors is [var error] && error.Contains(message, StringComparison.Ordinal)
+                        && result.UpdatedInstalls.Count == 0 && AddonUpdater.NeedsUpdate(first, addon.Version) && AddonUpdater.NeedsUpdate(second, addon.Version)
+                        && !Directory.EnumerateFileSystemEntries(Path.Combine(paths.Root, "updates")).Any());
                 }
                 else
                 {
@@ -64,6 +71,23 @@ internal static class MixedUpdateTests
                 }
             }
             finally { temp.Delete(recursive: true); }
+        }
+    }
+
+    private sealed class StalledStream : MemoryStream
+    {
+        private bool _sentFirstByte;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!_sentFirstByte)
+            {
+                _sentFirstByte = true;
+                buffer.Span[0] = 1;
+                return 1;
+            }
+            // Bound the regression test even if the updater stops forwarding its deadline.
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+            throw new IOException("The test stream reached its safety timeout.");
         }
     }
 

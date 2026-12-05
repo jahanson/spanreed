@@ -1,28 +1,32 @@
 # Per-user installation
 
-You need 64-bit Windows and PowerShell 7.4 or newer. Nothing else: the app is self-contained (.NET and the
-Windows App SDK ship inside it), and the repository is public, so no sign-in is needed.
+You need 64-bit Windows and PowerShell 7.4 or newer. The app includes .NET and the Windows App SDK.
 
 ```powershell
 winget install -e Microsoft.PowerShell   # if pwsh is missing
 ```
 
-Install from any PowerShell or Windows PowerShell prompt, then open a new terminal window and run `spanreed`
-(or use the Start Menu shortcut):
+Check the tag on the [latest release](https://github.com/jahanson/spanreed/releases/latest) before running the command below.
+
+- While Latest is `v0.1.2`, the command installs the legacy client. Its installer also needs GitHub CLI
+  (`winget install -e GitHub.cli`) and a signed-in session (`gh auth login`). This client requires manual upgrades.
+- Once Latest is an `app-v` release, the same command installs the self-updating client without GitHub CLI
+  or sign-in. If you have 0.1.x, run it once to upgrade, using the same `-InstallRoot` if you customized it.
+
+Run this from a PowerShell or Windows PowerShell prompt. Then open a new terminal and run `spanreed` or use
+the Start Menu shortcut.
 
 ```powershell
 Invoke-WebRequest https://github.com/jahanson/spanreed/releases/latest/download/Install-Spanreed.ps1 -OutFile "$env:TEMP\Install-Spanreed.ps1"; pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1"
 ```
 
-After that, Spanreed updates itself: at start and every six hours it checks the app's and the addon's
+The client from an `app-v` release checks for updates at startup and every six hours. It checks the app's and the addon's
 releases, updates the addon in every game folder that has it, and installs a newer app beside the current one
 (only when the release's signed installer names the zip's SHA-256). The new version starts the next time you open Spanreed, or
 right away from the notice's "Restart now". The Start Menu shortcut keeps naming the folder the installer
 created; that version hands off to the newest one. Turn off automatic checks under Updates in the app.
 If an addon update fails, the notice identifies the problem. Other game folders and the desktop app can
 still update. After fixing the affected folder, use **Check for updates** to retry.
-
-The installer before 0.2.0 (0.1.x) still needs GitHub CLI (`gh`), since the repository was private then.
 
 To look before installing:
 
