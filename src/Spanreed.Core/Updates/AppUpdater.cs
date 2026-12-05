@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -16,7 +17,8 @@ public sealed record AppInstallLayout(string Root, SemVersion Current)
         var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(appDirectory));
         var name = Path.GetFileName(dir);
         var root = Path.GetDirectoryName(dir);
-        if (root is null || !name.StartsWith('v') || !SemVersion.TryParse(name[1..], out var version)) return null;
+        if (root is null || !name.StartsWith('v') || !SemVersion.TryParse(name[1..], out var version)
+            || !File.Exists(Path.Combine(root, "bin", "spanreed.cmd"))) return null;
         return new AppInstallLayout(root, version);
     }
 
@@ -58,7 +60,11 @@ public static partial class AppUpdater
     {
         if (release.Product != ReleaseProduct.App) throw new ArgumentException("Not an app release.", nameof(release));
         var destination = layout.VersionDirectory(release.Version);
-        if (File.Exists(Path.Combine(destination, "Spanreed.exe"))) return destination;
+        if (File.Exists(Path.Combine(destination, "Spanreed.exe")))
+        {
+            WriteLauncher(layout.Root, release.Version);
+            return destination;
+        }
         if (Directory.Exists(destination)) throw new InvalidOperationException($"{destination} exists but holds no Spanreed.exe; remove it to update.");
 
         var stage = Path.Combine(layout.Root, ".update-" + Guid.NewGuid().ToString("N"));
@@ -66,20 +72,23 @@ public static partial class AppUpdater
         try
         {
             var zip = Path.Combine(stage, "app.zip");
-            var zipSha256 = await feed.DownloadPayloadAsync(release, zip, ct).ConfigureAwait(false);
+            await feed.DownloadPayloadAsync(release, zip, ct).ConfigureAwait(false);
             var installer = Path.Combine(stage, InstallerName);
             await feed.DownloadAssetAsync(release, release.Asset(InstallerName)
                 ?? throw new InvalidOperationException($"{release.Tag} has no {InstallerName}, which vouches for the zip."), installer, ct).ConfigureAwait(false);
-            var installerPublisher = publisherOf(installer);
-            if (!string.Equals(installerPublisher, ExpectedPublisher, StringComparison.Ordinal))
-                throw new InvalidOperationException($"{InstallerName} in {release.Tag} is not signed by {ExpectedPublisher} ({installerPublisher ?? "no valid signature"}).");
-            var (stampedVersion, stampedSha256) = ReadStamp(File.ReadAllText(installer));
+            var (stampedVersion, stampedSha256) = ReadSignedStamp(installer, release.Tag, publisherOf);
             if (!string.Equals(stampedVersion, release.Version.ToString(), StringComparison.Ordinal))
                 throw new InvalidOperationException($"{InstallerName} in {release.Tag} is for version {stampedVersion ?? "none"}.");
-            if (!string.Equals(stampedSha256, zipSha256, StringComparison.Ordinal))
-                throw new InvalidOperationException($"The app zip in {release.Tag} is not the one its signed {InstallerName} names.");
             var payload = Path.Combine(stage, "payload");
-            ZipFile.ExtractToDirectory(zip, payload);
+            // Keep the same read handle from verifying the signed digest through extraction.
+            using (var archive = File.OpenRead(zip))
+            {
+                var zipSha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(archive, ct).ConfigureAwait(false));
+                if (!string.Equals(stampedSha256, zipSha256, StringComparison.Ordinal))
+                    throw new InvalidOperationException($"The app zip in {release.Tag} is not the one its signed {InstallerName} names.");
+                archive.Position = 0;
+                ZipFile.ExtractToDirectory(archive, payload);
+            }
             foreach (var name in SignedFiles)
             {
                 var publisher = publisherOf(Path.Combine(payload, name));
@@ -99,7 +108,24 @@ public static partial class AppUpdater
         }
     }
 
-    /// <summary>The version and zip SHA-256 the release workflow stamped into the installer, each only when it appears exactly once.</summary>
+    private static (string? Version, string? Sha256) ReadSignedStamp(string installer, string tag, Func<string, string?> publisherOf)
+    {
+        // WinVerifyTrust opens the path separately. Deny writes and replacement while verifying and reading it.
+        using var script = File.OpenRead(installer);
+        if (script.Length > 256 * 1024) throw new InvalidDataException($"{InstallerName} is larger than expected.");
+        var publisher = publisherOf(installer);
+        if (!string.Equals(publisher, ExpectedPublisher, StringComparison.Ordinal))
+            throw new InvalidOperationException($"{InstallerName} in {tag} is not signed by {ExpectedPublisher} ({publisher ?? "no valid signature"}).");
+        using var reader = new StreamReader(script, Encoding.Latin1, detectEncodingFromByteOrderMarks: false);
+        var text = reader.ReadToEnd();
+        if (text.Any(c => (c < ' ' && c is not ('\r' or '\n' or '\t')) || c > '~'))
+            throw new InvalidDataException($"{InstallerName} must be an ASCII PowerShell script.");
+        var marker = text.IndexOf("# SIG # Begin signature block", StringComparison.Ordinal);
+        if (marker < 0) throw new InvalidDataException($"{InstallerName} has no PowerShell signature block.");
+        return ReadStamp(text[..marker]);
+    }
+
+    /// <summary>The version and zip SHA-256 the release workflow stamped into the script body, each only when it appears exactly once.</summary>
     internal static (string? Version, string? Sha256) ReadStamp(string installer)
     {
         var versions = StampedVersion().Matches(installer);
@@ -120,10 +146,20 @@ public static partial class AppUpdater
         var command = Path.Combine(bin, "spanreed.cmd");
         if (!File.Exists(command)) return;
         var folder = "v" + version;
-        var text = $"@echo off\r\nrem Written by Spanreed {version}'s updater. Starts that version and returns.\r\n"
-            + $"start \"\" /D \"%~dp0..\\{folder}\" \"%~dp0..\\{folder}\\Spanreed.exe\" %*\r\n";
+        var start = $"start \"\" /D \"%~dp0..\\{folder}\" \"%~dp0..\\{folder}\\Spanreed.exe\" %*";
+        // The installer and updater use different comments for the same launcher.
+        if (File.ReadAllLines(command) is ["@echo off", var comment, var target]
+            && comment.StartsWith("rem ", StringComparison.OrdinalIgnoreCase) && target == start) return;
+        var text = $"@echo off\r\nrem Written by Spanreed {version}'s updater. Starts that version and returns.\r\n{start}\r\n";
         var pending = Path.Combine(bin, ".spanreed-" + Guid.NewGuid().ToString("N") + ".tmp");
-        File.WriteAllText(pending, text, Encoding.ASCII);
-        File.Move(pending, command, overwrite: true);
+        try
+        {
+            File.WriteAllText(pending, text, Encoding.ASCII);
+            File.Move(pending, command, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(pending);
+        }
     }
 }

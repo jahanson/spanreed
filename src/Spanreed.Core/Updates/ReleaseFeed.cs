@@ -40,7 +40,6 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
 {
     public const string DefaultRepository = "jahanson/spanreed";
     private const long MaxDownloadBytes = 512L * 1024 * 1024;
-    private const int MaxPages = 10;
 
     public string Repository { get; } = repository;
 
@@ -53,8 +52,8 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
     /// </summary>
     public async Task<IReadOnlyList<ReleaseInfo>> ListAsync(CancellationToken ct = default)
     {
-        var all = new List<GitHubRelease>();
-        for (int page = 1; page <= MaxPages; page++)
+        var all = new List<ReleaseInfo>();
+        for (int page = 1; ; page++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"https://api.github.com/repos/{Repository}/releases?per_page={PageSize}&page={page}");
@@ -66,10 +65,9 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
                 throw new HttpRequestException($"GitHub answered {(int)response.StatusCode} for {Repository}'s releases.", null, response.StatusCode);
             var body = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             var releases = JsonSerializer.Deserialize(body, ReleaseFeedJson.Default.GitHubReleaseArray) ?? [];
-            all.AddRange(releases);
-            if (releases.Length < PageSize) break;
+            all.AddRange(Parse(releases));
+            if (releases.Length < PageSize) return all;
         }
-        return Parse(all);
     }
 
     internal static List<ReleaseInfo> Parse(IEnumerable<GitHubRelease> releases)

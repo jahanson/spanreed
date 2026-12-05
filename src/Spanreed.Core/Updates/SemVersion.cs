@@ -6,7 +6,7 @@ namespace Spanreed.Core.Updates;
 /// <summary>A Semantic Versioning 2.0.0 version, ordered by its precedence rules. Build metadata is ignored.</summary>
 public readonly partial record struct SemVersion(int Major, int Minor, int Patch, string Prerelease) : IComparable<SemVersion>
 {
-    [GeneratedRegex(@"^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")]
+    [GeneratedRegex(@"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")]
     private static partial Regex Pattern();
 
     public bool IsPrerelease => Prerelease.Length > 0;

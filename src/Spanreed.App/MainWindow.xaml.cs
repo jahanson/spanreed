@@ -204,7 +204,7 @@ public sealed partial class MainWindow : Window
             ShowNotice(InfoBarSeverity.Success, $"Addon {addon.Version} installed",
                 "Restart WoW once so it sees the new addon folders. After that, /spanreed sync sends events right away.");
         }
-        catch (Exception ex) when (IsUpdateFailure(ex))
+        catch (Exception ex) when (UpdateCheck.IsUpdateFailure(ex))
         {
             ShowNotice(InfoBarSeverity.Error, "Couldn't install the addon", ex.Message);
         }
@@ -215,9 +215,6 @@ public sealed partial class MainWindow : Window
     }
 
     private string UpdatesFolder => Path.Combine(_paths.Root, "updates");
-
-    private static bool IsUpdateFailure(Exception ex) => ex is HttpRequestException or IOException or UnauthorizedAccessException
-        or InvalidOperationException or InvalidDataException or TaskCanceledException or System.Text.Json.JsonException;
 
     /// <summary>
     /// Checks the app's and the addon's releases separately. A newer addon goes into every install that has the
@@ -230,88 +227,24 @@ public sealed partial class MainWindow : Window
         if (!await _updateGate.WaitAsync(0)) return;
         try
         {
-            IReadOnlyList<ReleaseInfo> releases;
-            try
-            {
-                releases = await _releases.ListAsync();
-            }
-            catch (Exception ex) when (IsUpdateFailure(ex))
-            {
-                ShowNotice(InfoBarSeverity.Warning, "Update check failed", ex.Message);
-                return;
-            }
-            var notes = new List<string>(2);
-            var problems = new List<string>();
+            var installs = Installs.Select(i => i.Install).ToArray();
+            var check = new UpdateCheck(_releases, _engine, UpdatesFolder);
+            var result = await Task.Run(() => check.RunAsync(installs, AppInstallLayout.Detect(AppContext.BaseDirectory),
+                SemVersion.Parse(SpanreedVersion.Value), Authenticode.Publisher, manual));
 
-            if (ReleaseFeed.Latest(releases, ReleaseProduct.Addon) is { } addon)
-            {
-                var targets = Installs.Where(i => AddonUpdater.NeedsUpdate(i.Install, addon.Version)).ToList();
-                string? folder = null;
-                if (targets.Count > 0)
-                {
-                    try
-                    {
-                        folder = await Task.Run(() => AddonUpdater.FetchAsync(_releases, addon, UpdatesFolder));
-                    }
-                    catch (Exception ex) when (IsUpdateFailure(ex))
-                    {
-                        problems.Add($"Addon {addon.Version} couldn't be downloaded: {ex.Message}");
-                    }
-                }
-                if (folder is not null)
-                {
-                    int done = 0;
-                    foreach (var item in targets)
-                    {
-                        try
-                        {
-                            await Task.Run(() => _engine.InstallAddonAsync(item.Install, folder));
-                            done++;
-                        }
-                        catch (Exception ex) when (IsUpdateFailure(ex))
-                        {
-                            problems.Add($"Addon {addon.Version} couldn't be installed in {item.Install.FlavorPath}: {ex.Message}");
-                        }
-                        item.Refresh();
-                    }
-                    if (done > 0) notes.Add($"Addon {addon.Version} installed in {done} game folder{(done == 1 ? "" : "s")}; /reload in game to load it.");
-                }
-            }
+            foreach (var item in Installs.Where(i => result.UpdatedInstalls.Contains(i.Install)))
+                item.Refresh();
 
-            string? readyFolder = null;
-            if (ReleaseFeed.Latest(releases, ReleaseProduct.App) is { } app && SemVersion.TryParse(SpanreedVersion.Value, out var running) && app.Version > running)
-            {
-                try
-                {
-                    var layout = AppInstallLayout.Detect(AppContext.BaseDirectory);
-                    if (layout is null)
-                    {
-                        notes.Add($"Spanreed {app.Version} is out ({app.Page}). This copy wasn't installed by Install-Spanreed.ps1, so it can't update itself.");
-                    }
-                    else if (layout.NewestInstalled() is { } newest && newest >= app.Version)
-                    {
-                        // Installed by an earlier check; say so again only when asked.
-                        if (manual)
-                        {
-                            readyFolder = layout.VersionDirectory(newest);
-                            notes.Add($"Spanreed {newest} is installed and starts the next time you open Spanreed.");
-                        }
-                    }
-                    else
-                    {
-                        readyFolder = await Task.Run(() => AppUpdater.InstallAsync(_releases, app, layout, Authenticode.Publisher));
-                        notes.Add($"Spanreed {app.Version} is installed and starts the next time you open Spanreed.");
-                    }
-                }
-                catch (Exception ex) when (IsUpdateFailure(ex))
-                {
-                    problems.Add($"Spanreed {app.Version} couldn't be installed: {ex.Message}");
-                }
-            }
-
-            if (problems.Count > 0) ShowNotice(InfoBarSeverity.Warning, "Some updates failed", string.Join(" ", notes.Concat(problems)), readyFolder);
-            else if (notes.Count > 0) ShowNotice(InfoBarSeverity.Success, "Updated", string.Join(" ", notes), readyFolder);
-            else if (manual) ShowNotice(InfoBarSeverity.Success, "Up to date", $"Spanreed {SpanreedVersion.Value}; every installed addon is current.");
+            if (result.Errors.Count > 0)
+                ShowNotice(InfoBarSeverity.Warning, "Some updates failed", string.Join(Environment.NewLine, result.Notes.Concat(result.Errors)), result.RestartFolder);
+            else if (result.Notes.Count > 0)
+                ShowNotice(InfoBarSeverity.Success, "Updated", string.Join(Environment.NewLine, result.Notes), result.RestartFolder);
+            else if (manual)
+                ShowNotice(InfoBarSeverity.Success, "Up to date", $"Spanreed {SpanreedVersion.Value}; every installed addon is current.");
+        }
+        catch (Exception ex) when (UpdateCheck.IsUpdateFailure(ex))
+        {
+            ShowNotice(InfoBarSeverity.Warning, "Update check failed", ex.Message);
         }
         finally
         {

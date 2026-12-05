@@ -36,25 +36,34 @@ public static partial class AddonFiles
         IReadOnlyDictionary<string, long>? catalogAcks = null)
     {
         var target = Path.Combine(install.AddOnsPath, AddonName);
+        var tocName = AddonName + ".toc";
+        var toc = StampInterface(File.ReadAllText(Path.Combine(bundledAddonDir, tocName)), install.InterfaceVersion);
         Directory.CreateDirectory(target);
         foreach (var file in Directory.EnumerateFiles(bundledAddonDir))
         {
-            var dest = Path.Combine(target, Path.GetFileName(file));
+            var name = Path.GetFileName(file);
+            if (string.Equals(name, tocName, StringComparison.OrdinalIgnoreCase)) continue;
+            var dest = Path.Combine(target, name);
             if (file.EndsWith(".toc", StringComparison.OrdinalIgnoreCase))
                 WriteAtomic(dest, StampInterface(File.ReadAllText(file), install.InterfaceVersion));
             else
                 File.Copy(file, dest, overwrite: true);
         }
-        WriteLink(install, acks, DateTimeOffset.UtcNow, catalogAcks);
+        WriteLinkFiles(install, acks, DateTimeOffset.UtcNow, catalogAcks, install.InterfaceVersion ?? InterfaceFromToc(toc) ?? "16001");
+        // The updater uses this TOC to decide whether to retry. Publish its version only after every other write succeeds.
+        WriteAtomic(Path.Combine(target, tocName), toc);
     }
 
     /// <summary>Writes Spanreed_Link. The game reads it at the next login or /reload.</summary>
     public static void WriteLink(WowInstall install, IReadOnlyDictionary<string, long> acks, DateTimeOffset now,
-        IReadOnlyDictionary<string, long>? catalogAcks = null)
+        IReadOnlyDictionary<string, long>? catalogAcks = null) =>
+        WriteLinkFiles(install, acks, now, catalogAcks, install.InterfaceVersion ?? ReadInterface(install) ?? "16001");
+
+    private static void WriteLinkFiles(WowInstall install, IReadOnlyDictionary<string, long> acks, DateTimeOffset now,
+        IReadOnlyDictionary<string, long>? catalogAcks, string iface)
     {
         var dir = Path.Combine(install.AddOnsPath, LinkName);
         Directory.CreateDirectory(dir);
-        var iface = install.InterfaceVersion ?? ReadInterface(install) ?? "16001";
         WriteAtomic(Path.Combine(dir, LinkName + ".toc"),
             $"## Interface: {iface}\n## Title: Spanreed Link\n## Notes: Written by the Spanreed desktop client. Do not edit.\n## Version: {SpanreedVersion.Value}\nLink.lua\n");
         WriteAtomic(Path.Combine(dir, "Link.lua"), RenderLink(acks, now, catalogAcks));
@@ -92,8 +101,12 @@ public static partial class AddonFiles
     private static string? ReadInterface(WowInstall install)
     {
         var toc = Path.Combine(install.AddOnsPath, AddonName, AddonName + ".toc");
-        if (!File.Exists(toc)) return null;
-        var match = InterfaceLine().Match(File.ReadAllText(toc));
+        return File.Exists(toc) ? InterfaceFromToc(File.ReadAllText(toc)) : null;
+    }
+
+    private static string? InterfaceFromToc(string toc)
+    {
+        var match = InterfaceLine().Match(toc);
         return match.Success ? match.Value["## Interface:".Length..].Trim() : null;
     }
 

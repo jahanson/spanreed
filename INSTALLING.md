@@ -18,7 +18,9 @@ After that, Spanreed updates itself: at start and every six hours it checks the 
 releases, updates the addon in every game folder that has it, and installs a newer app beside the current one
 (only when the release's signed installer names the zip's SHA-256). The new version starts the next time you open Spanreed, or
 right away from the notice's "Restart now". The Start Menu shortcut keeps naming the folder the installer
-created; that version hands off to the newest one. Turn this off under Updates in the app.
+created; that version hands off to the newest one. Turn off automatic checks under Updates in the app.
+If an addon update fails, the notice identifies the problem. Other game folders and the desktop app can
+still update. After fixing the affected folder, use **Check for updates** to retry.
 
 The installer before 0.2.0 (0.1.x) still needs GitHub CLI (`gh`), since the repository was private then.
 

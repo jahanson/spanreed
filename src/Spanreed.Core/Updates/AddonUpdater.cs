@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 using Spanreed.Core.Wow;
 
 namespace Spanreed.Core.Updates;
@@ -18,8 +20,7 @@ public static class AddonUpdater
     {
         if (release.Product != ReleaseProduct.Addon) throw new ArgumentException("Not an addon release.", nameof(release));
         var folder = Path.Combine(cacheRoot, "addon-" + release.Version);
-        var addon = Path.Combine(folder, AddonFiles.AddonName);
-        if (TocVersion(addon) == release.Version) return addon;
+        if (FindOrPublish(folder, release.Version) is { } existing) return existing;
 
         Directory.CreateDirectory(cacheRoot);
         var stage = Path.Combine(cacheRoot, ".stage-" + Guid.NewGuid().ToString("N"));
@@ -34,28 +35,52 @@ public static class AddonUpdater
             var entries = Directory.EnumerateFileSystemEntries(payload).Select(Path.GetFileName).ToList();
             if (entries.Count != 1 || !string.Equals(entries[0], AddonFiles.AddonName, StringComparison.Ordinal))
                 throw new InvalidOperationException($"{release.Tag}'s zip must hold only the {AddonFiles.AddonName} folder.");
-            var found = TocVersion(Path.Combine(payload, AddonFiles.AddonName));
+            var stagedAddon = Path.Combine(payload, AddonFiles.AddonName);
+            var found = TocVersion(stagedAddon);
             if (found != release.Version)
                 throw new InvalidOperationException($"{release.Tag}'s TOC says {found?.ToString() ?? "nothing"}, not {release.Version}.");
-            // Another fetch of this version may have published it meanwhile, and its caller may be copying
-            // from it: reuse a checked folder, and only clear one that fails the check.
-            if (TocVersion(addon) == release.Version) return addon;
-            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
-            try
-            {
-                Directory.Move(payload, folder);
-            }
-            catch (IOException) when (TocVersion(addon) == release.Version)
-            {
-                // Lost the race to publish; the other fetch's folder is just as good.
-            }
-            return addon;
+            File.WriteAllText(Path.Combine(payload, "contents.txt"), Inventory(stagedAddon));
+            return FindOrPublish(folder, release.Version, payload)!;
         }
         finally
         {
             if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
         }
     }
+
+    // Hold the lock only during local validation and publication. A fetch that lost the race returns
+    // the winner's folder untouched, including when another Spanreed process published it.
+    private static string? FindOrPublish(string folder, SemVersion version, string? payload = null)
+    {
+        var path = Path.GetFullPath(folder);
+        if (OperatingSystem.IsWindows()) path = path.ToUpperInvariant();
+        var lockName = "Spanreed.AddonCache." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
+        using var mutex = new Mutex(false, lockName, new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false });
+        try { mutex.WaitOne(); }
+        catch (AbandonedMutexException) { /* We own the lock and will inspect the actual cache below. */ }
+        try
+        {
+            var addon = Path.Combine(folder, AddonFiles.AddonName);
+            var manifest = Path.Combine(folder, "contents.txt");
+            if (File.Exists(manifest) && TocVersion(addon) == version && File.ReadAllText(manifest) == Inventory(addon))
+                return addon;
+            if (payload is null) return null;
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            Directory.Move(payload, folder);
+            return addon;
+        }
+        finally
+        {
+            mutex.ReleaseMutex();
+        }
+    }
+
+    // Record the files from the verified zip outside the addon, so a matching TOC alone cannot
+    // conceal a missing or truncated cached file. File sizes keep the cache-hit check inexpensive.
+    private static string Inventory(string addon) =>
+        string.Join('\n', new DirectoryInfo(addon).EnumerateFiles("*", SearchOption.AllDirectories)
+            .OrderBy(file => file.FullName, StringComparer.Ordinal)
+            .Select(file => FormattableString.Invariant($"{file.Length} {Path.GetRelativePath(addon, file.FullName)}")));
 
     /// <summary>True when the install has the addon and its version is older than <paramref name="available"/> (or unreadable).</summary>
     public static bool NeedsUpdate(WowInstall install, SemVersion available)
