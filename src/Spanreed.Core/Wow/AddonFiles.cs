@@ -31,7 +31,7 @@ public static partial class AddonFiles
         return new AddonStatus(true, match.Success ? match.Groups[1].Value : null, File.Exists(linkToc));
     }
 
-    /// <summary>Copies the bundled addon into the install and makes sure the link addon exists.</summary>
+    /// <summary>Copies an addon folder (a checked release from the update cache) into the install and makes sure the link addon exists.</summary>
     public static void Install(WowInstall install, string bundledAddonDir, IReadOnlyDictionary<string, long> acks,
         IReadOnlyDictionary<string, long>? catalogAcks = null)
     {

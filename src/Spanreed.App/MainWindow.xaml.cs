@@ -4,7 +4,9 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Spanreed.Core;
 using Spanreed.Core.Sync;
+using Spanreed.Core.Updates;
 using Spanreed.Core.Wow;
 using Windows.Graphics;
 
@@ -16,6 +18,10 @@ public sealed partial class MainWindow : Window
     private readonly SyncEngine _engine;
     private readonly DispatcherQueue _ui;
     private readonly DispatcherQueueTimer _clock;
+    private readonly DispatcherQueueTimer _updateTimer;
+    private readonly SpanreedPaths _paths = SpanreedPaths.Default();
+    private readonly ReleaseFeed _releases = new(new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
+    private bool _checkingUpdates;
     private readonly HashSet<string> _characters = new(StringComparer.Ordinal);
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
     private DateTimeOffset? _lastSync;
@@ -44,19 +50,24 @@ public sealed partial class MainWindow : Window
         };
 
         _ui = DispatcherQueue.GetForCurrentThread();
-        _engine = new SyncEngine(SpanreedPaths.Default());
+        _engine = new SyncEngine(_paths);
         _engine.Ingested += r => _ui.TryEnqueue(() => OnIngested(r));
         _engine.Problem += m => _ui.TryEnqueue(() => ShowNotice(InfoBarSeverity.Warning, "Sync problem", m));
         EndpointBox.Text = _engine.Settings.Endpoint ?? "";
+        AutoUpdateSwitch.IsOn = _engine.Settings.AutoUpdate;
 
         _clock = _ui.CreateTimer();
         _clock.Interval = TimeSpan.FromSeconds(20);
         _clock.Tick += (_, _) => UpdateStats();
+        _updateTimer = _ui.CreateTimer();
+        _updateTimer.Interval = TimeSpan.FromHours(6);
+        _updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
 
         Activated += OnFirstActivated;
         Closed += (_, _) =>
         {
             _clock.Stop();
+            _updateTimer.Stop();
             _engine.Dispose();
         };
     }
@@ -81,6 +92,8 @@ public sealed partial class MainWindow : Window
             ShowNotice(InfoBarSeverity.Error, "Couldn't watch the game folder", e.Message);
         }
         SetListening();
+        _updateTimer.Start();
+        await CheckForUpdatesAsync(manual: false);
     }
 
     private void ShowInstalls(IReadOnlyList<WowInstall> installs)
@@ -174,19 +187,108 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void InstallAddon_Click(object sender, RoutedEventArgs e)
+    private async void InstallAddon_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not InstallItem item) return;
         try
         {
-            AddonFiles.Install(item.Install, Path.Combine(AppContext.BaseDirectory, "addon", "Spanreed"), _engine.AcksFor(item.Install), _engine.CatalogAcksFor(item.Install));
+            // The addon is released on its own, so install the newest addon release.
+            var releases = await _releases.ListAsync();
+            var addon = ReleaseFeed.Latest(releases, ReleaseProduct.Addon)
+                ?? throw new InvalidOperationException("No addon release is published yet.");
+            var folder = await Task.Run(() => AddonUpdater.FetchAsync(_releases, addon, UpdatesFolder));
+            await Task.Run(() => AddonFiles.Install(item.Install, folder, _engine.AcksFor(item.Install), _engine.CatalogAcksFor(item.Install)));
             item.Refresh();
-            ShowNotice(InfoBarSeverity.Success, "Addon installed",
+            ShowNotice(InfoBarSeverity.Success, $"Addon {addon.Version} installed",
                 "Restart WoW once so it sees the new addon folders. After that, /spanreed sync sends events right away.");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsUpdateFailure(ex))
         {
             ShowNotice(InfoBarSeverity.Error, "Couldn't install the addon", ex.Message);
+        }
+    }
+
+    private string UpdatesFolder => Path.Combine(_paths.Root, "updates");
+
+    private static bool IsUpdateFailure(Exception ex) => ex is HttpRequestException or IOException or UnauthorizedAccessException
+        or InvalidOperationException or InvalidDataException or TaskCanceledException or System.Text.Json.JsonException;
+
+    /// <summary>
+    /// Checks the app's and the addon's releases separately. A newer addon goes into every install that has the
+    /// addon; a newer app is installed beside this one and starts next time (or now, from the notice).
+    /// </summary>
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_checkingUpdates || (!manual && !_engine.Settings.AutoUpdate)) return;
+        _checkingUpdates = true;
+        try
+        {
+            var releases = await _releases.ListAsync();
+            var notes = new List<string>(2);
+
+            if (ReleaseFeed.Latest(releases, ReleaseProduct.Addon) is { } addon)
+            {
+                var targets = Installs.Where(i => AddonUpdater.NeedsUpdate(i.Install, addon.Version)).ToList();
+                if (targets.Count > 0)
+                {
+                    var folder = await Task.Run(() => AddonUpdater.FetchAsync(_releases, addon, UpdatesFolder));
+                    foreach (var item in targets)
+                    {
+                        await Task.Run(() => AddonFiles.Install(item.Install, folder, _engine.AcksFor(item.Install), _engine.CatalogAcksFor(item.Install)));
+                        item.Refresh();
+                    }
+                    notes.Add($"Addon {addon.Version} installed in {targets.Count} game folder{(targets.Count == 1 ? "" : "s")}; /reload in game to load it.");
+                }
+            }
+
+            string? readyFolder = null;
+            if (ReleaseFeed.Latest(releases, ReleaseProduct.App) is { } app && SemVersion.TryParse(SpanreedVersion.Value, out var running) && app.Version > running)
+            {
+                var layout = AppInstallLayout.Detect(AppContext.BaseDirectory);
+                if (layout is null)
+                {
+                    notes.Add($"Spanreed {app.Version} is out ({app.Page}). This copy wasn't installed by Install-Spanreed.ps1, so it can't update itself.");
+                }
+                else if (layout.NewestInstalled() is { } newest && newest >= app.Version)
+                {
+                    // Installed by an earlier check; say so again only when asked.
+                    if (manual)
+                    {
+                        readyFolder = layout.VersionDirectory(newest);
+                        notes.Add($"Spanreed {newest} is installed and starts the next time you open Spanreed.");
+                    }
+                }
+                else
+                {
+                    readyFolder = await Task.Run(() => AppUpdater.InstallAsync(_releases, app, layout, Authenticode.Publisher));
+                    notes.Add($"Spanreed {app.Version} is installed and starts the next time you open Spanreed.");
+                }
+            }
+
+            if (notes.Count > 0) ShowNotice(InfoBarSeverity.Success, "Updated", string.Join(" ", notes), readyFolder);
+            else if (manual) ShowNotice(InfoBarSeverity.Success, "Up to date", $"Spanreed {SpanreedVersion.Value}; every installed addon is current.");
+        }
+        catch (Exception ex) when (IsUpdateFailure(ex))
+        {
+            ShowNotice(InfoBarSeverity.Warning, "Update check failed", ex.Message);
+        }
+        finally
+        {
+            _checkingUpdates = false;
+        }
+    }
+
+    private void Restart(string folder)
+    {
+        var start = new ProcessStartInfo(Path.Combine(folder, "Spanreed.exe")) { WorkingDirectory = folder, UseShellExecute = false };
+        try
+        {
+            Process.Start(start)?.Dispose();
+            Close();
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            ShowNotice(InfoBarSeverity.Error, "Couldn't restart", ex.Message);
         }
     }
 
@@ -220,17 +322,36 @@ public sealed partial class MainWindow : Window
         _engine.SaveSettings();
     }
 
+    private void AutoUpdateSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_engine.Settings.AutoUpdate == AutoUpdateSwitch.IsOn) return;
+        _engine.Settings.AutoUpdate = AutoUpdateSwitch.IsOn;
+        _engine.SaveSettings();
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync(manual: true);
+
     private void OpenJournal_Click(object sender, RoutedEventArgs e)
     {
         Directory.CreateDirectory(_engine.Journal.Directory);
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_engine.Journal.Directory}\"") { UseShellExecute = true });
     }
 
-    private void ShowNotice(InfoBarSeverity severity, string title, string message)
+    private void ShowNotice(InfoBarSeverity severity, string title, string message, string? restartFolder = null)
     {
         Notice.Severity = severity;
         Notice.Title = title;
         Notice.Message = message;
+        if (restartFolder is null)
+        {
+            Notice.ActionButton = null;
+        }
+        else
+        {
+            var restart = new Button { Content = "Restart now" };
+            restart.Click += (_, _) => Restart(restartFolder);
+            Notice.ActionButton = restart;
+        }
         Notice.IsOpen = true;
     }
 }

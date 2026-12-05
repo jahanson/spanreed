@@ -2,18 +2,18 @@
 .SYNOPSIS
 Installs the Spanreed release this script was published with, for the current Windows user.
 .DESCRIPTION
-Every Spanreed release publishes its own signed Install-Spanreed.ps1. Before signing it, the release
-workflow writes that release's version and the SHA-256 of spanreed-<version>-win-x64.zip into this
-script, so the script's Authenticode signature vouches for every file in the zip. The source copy in
-the repository has no version or hash and refuses to run.
+Every Spanreed app release (tag app-v<version>) publishes its own signed Install-Spanreed.ps1. Before
+signing it, the release workflow writes that release's version and the SHA-256 of
+spanreed-<version>-win-x64.zip into this script, so the script's Authenticode signature vouches for
+every file in the zip. The source copy in the repository has no version or hash and refuses to run.
 
 Runs in 64-bit PowerShell 7.4 or newer. Started from Windows PowerShell 5.1, it hands itself to pwsh
-with the same arguments. Requires GitHub CLI signed in with access to jahanson/spanreed while the
-repository is private. The app is self-contained, so no .NET or Windows App SDK install is needed. Each
+with the same arguments. Downloads from the public jahanson/spanreed releases over HTTPS; no sign-in is
+needed. The app is self-contained, so no .NET or Windows App SDK install is needed. Each
 version gets its own folder; earlier versions are kept and an existing version is never overwritten. The
 spanreed command (InstallRoot\bin\spanreed.cmd) and the Start Menu shortcut point at the version just
 installed. Installation never starts Spanreed, never elevates, and never touches a game folder: the app's
-"Install addon" button does that.
+"Install addon" button does that, from the addon's own releases. After this, the app updates itself.
 .PARAMETER InstallRoot
 Application directory. Defaults to LocalApplicationData\Programs\Spanreed.
 .PARAMETER ShortcutDirectory
@@ -23,7 +23,7 @@ Do not create or update the Spanreed Start Menu shortcut.
 .PARAMETER NoPath
 Do not add InstallRoot\bin, the folder holding the spanreed command, to the user PATH.
 .EXAMPLE
-gh release download --repo jahanson/spanreed --pattern Install-Spanreed.ps1 --dir $env:TEMP --clobber
+Invoke-WebRequest https://github.com/jahanson/spanreed/releases/latest/download/Install-Spanreed.ps1 -OutFile "$env:TEMP\Install-Spanreed.ps1"
 pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1" -WhatIf
 .EXAMPLE
 pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1" -InstallRoot V:\Apps\Spanreed -NoShortcut -NoPath
@@ -99,17 +99,24 @@ function Assert-SignedByPublisher {
 # The zip hash above is only trustworthy while this file's own signature is intact.
 if ([string]::IsNullOrEmpty($PSCommandPath)) { throw 'Run the downloaded Install-Spanreed.ps1 file directly.' }
 Assert-SignedByPublisher -Path $PSCommandPath -Name 'Install-Spanreed.ps1'
-$null = Get-Command gh -CommandType Application -ErrorAction Stop
 
-$tag = "v$releaseVersion"
+$tag = "app-v$releaseVersion"
 $assetName = "spanreed-$releaseVersion-win-x64.zip"
-$json = & gh api "repos/$repository/releases/tags/$tag"
-if ($LASTEXITCODE -ne 0) { throw "Could not read release $tag. Check gh auth status and access to $repository." }
-$release = $json | ConvertFrom-Json
+$headers = @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+try {
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/tags/$tag" -Headers $headers
+}
+catch {
+    throw "Could not read release $tag from ${repository}: $($_.Exception.Message)"
+}
 if ($release.draft) { throw "Release $tag is still a draft." }
-if (@($release.assets | Where-Object name -CEQ $assetName).Count -ne 1) { throw "Missing or ambiguous asset: $assetName" }
+$assets = @($release.assets | Where-Object name -CEQ $assetName)
+if ($assets.Count -ne 1) { throw "Missing or ambiguous asset: $assetName" }
 
-$destination = Join-Path $InstallRoot $tag
+# Version folders are v<version>, as before the app and addon were released separately, so the app's own
+# updater finds every version side by side.
+$folderName = "v$releaseVersion"
+$destination = Join-Path $InstallRoot $folderName
 $binDirectory = Join-Path $InstallRoot 'bin'
 if (Test-Path -LiteralPath $destination) {
     throw "Version already exists: $destination. Choose another -InstallRoot to reinstall; existing files are never overwritten."
@@ -123,9 +130,8 @@ $null = New-Item -ItemType Directory -Path $InstallRoot -Force
 $stage = Join-Path $InstallRoot ('.install-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $stage
 try {
-    & gh release download $tag --repo $repository --pattern $assetName --dir $stage
-    if ($LASTEXITCODE -ne 0) { throw 'Release download failed.' }
     $zip = Join-Path $stage $assetName
+    Invoke-WebRequest -Uri $assets[0].browser_download_url -OutFile $zip
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $zipSha256) {
         throw "Checksum mismatch: $assetName is not the file this installer was signed for."
     }
@@ -139,7 +145,6 @@ try {
     if ($null -eq $reported -or $reported.Split('+')[0] -cne $releaseVersion) {
         throw "Spanreed.dll reports version '$reported', expected $releaseVersion."
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $payload 'addon\Spanreed\Spanreed.toc'))) { throw 'The bundled addon is missing.' }
     $rootPrefix = $InstallRoot + '\'
     if (-not $payload.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -or
         -not $destination.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -166,7 +171,7 @@ try {
     $launcher = @(
         '@echo off'
         "rem Written by Install-Spanreed.ps1 for Spanreed $releaseVersion. Starts that version and returns."
-        "start `"`" /D `"%~dp0..\$tag`" `"%~dp0..\$tag\Spanreed.exe`" %*"
+        "start `"`" /D `"%~dp0..\$folderName`" `"%~dp0..\$folderName\Spanreed.exe`" %*"
     ) -join "`r`n"
     $pending = Join-Path $binDirectory ('.spanreed-' + [guid]::NewGuid().ToString('N') + '.tmp')
     [IO.File]::WriteAllText($pending, $launcher + "`r`n", [Text.Encoding]::ASCII)

@@ -18,21 +18,22 @@ concurrency:
 
 jobs:
   addon:
-    name: Addon (Lua 5.1), installer lint and version
+    name: Addon (Lua 5.1), installer lint and versions
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Version.props and the addon TOC agree
+      # The app (Version.props) and the addon (its TOC) are versioned and released separately.
+      - name: The app and addon versions are SemVer
         shell: pwsh
         run: |
-          $version = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
-          if ($version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
-              throw "Version.props holds '$version', which is not major.minor.patch[-prerelease]."
-          }
-          $toc = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
-          if ($toc -cne $version) { throw "Spanreed.toc says '$toc' but Version.props says '$version'." }
+          $semver = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          $app = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
+          if ($app -cnotmatch $semver) { throw "Version.props holds '$app', which is not major.minor.patch[-prerelease]." }
+          $addon = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
+          if ($addon -cnotmatch $semver) { throw "Spanreed.toc holds '$addon', which is not major.minor.patch[-prerelease]." }
+          Write-Output "App $app, addon $addon."
       # The installer is signed during the release, so it has to be clean before it gets there.
       - name: Lint the installer (PSScriptAnalyzer default rules and CodeFormatting)
         shell: pwsh
@@ -75,7 +76,8 @@ jobs:
           $expected = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
           $reported = (Get-Item -LiteralPath artifacts/publish/Spanreed.dll).VersionInfo.ProductVersion
           if ($reported.Split('+')[0] -cne $expected) { throw "Spanreed.dll reports '$reported', expected $expected." }
-          if (-not (Test-Path -LiteralPath artifacts/publish/addon/Spanreed/Spanreed.toc)) { throw 'The bundled addon is missing.' }
+          # The addon is released on its own; the app downloads it.
+          if (Test-Path -LiteralPath artifacts/publish/addon) { throw 'The app must not bundle the addon.' }
       # The installer must start from Windows PowerShell 5.1 and hand itself to pwsh with its arguments intact.
       # Each case ends in an error only pwsh can raise, so seeing it proves the hand-off happened.
       - name: Installer hand-off from Windows PowerShell 5.1

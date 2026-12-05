@@ -1,19 +1,26 @@
 # Per-user installation
 
-You need 64-bit Windows, PowerShell 7.4 or newer, and GitHub CLI signed in with access to this private
-repository. Nothing else: the app is self-contained (.NET and the Windows App SDK ship inside it).
+You need 64-bit Windows and PowerShell 7.4 or newer. Nothing else: the app is self-contained (.NET and the
+Windows App SDK ship inside it), and the repository is public, so no sign-in is needed.
 
 ```powershell
 winget install -e Microsoft.PowerShell   # if pwsh is missing
-winget install -e GitHub.cli             # if gh is missing, then: gh auth login
 ```
 
-Install or upgrade from any PowerShell or Windows PowerShell prompt, then open a new terminal window and run
-`spanreed` (or use the Start Menu shortcut):
+Install from any PowerShell or Windows PowerShell prompt, then open a new terminal window and run `spanreed`
+(or use the Start Menu shortcut):
 
 ```powershell
-gh release download --repo jahanson/spanreed --pattern Install-Spanreed.ps1 --dir $env:TEMP --clobber; pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1"
+Invoke-WebRequest https://github.com/jahanson/spanreed/releases/latest/download/Install-Spanreed.ps1 -OutFile "$env:TEMP\Install-Spanreed.ps1"; pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1"
 ```
+
+After that, Spanreed updates itself: at start and every six hours it checks the app's and the addon's
+releases, updates the addon in every game folder that has it, and installs a newer app beside the current one
+(checked by SHA-256 and the publisher's signature). The new version starts the next time you open Spanreed, or
+right away from the notice's "Restart now". The Start Menu shortcut keeps naming the folder the installer
+created; that version hands off to the newest one. Turn this off under Updates in the app.
+
+The installer before 0.2.0 (0.1.x) still needs GitHub CLI (`gh`), since the repository was private then.
 
 To look before installing:
 
@@ -26,9 +33,10 @@ From 0.1.2 on, the installer also works when started directly from Windows Power
 (`& "$env:TEMP\Install-Spanreed.ps1"`): it hands itself to `pwsh` with the same arguments, or says how to install
 PowerShell 7 when `pwsh` is missing. The 0.1.1 installer needs the `pwsh -File` form.
 
-`gh release download` without a tag takes the latest release. Each release publishes its own installer,
-and that installer installs exactly that release. To install an older version, download the installer
-from that version's release (`gh release download v0.2.0 ...`). Releases before the installer existed
+`releases/latest` is always an app release (addon releases are never marked Latest). Each app release
+publishes its own installer, and that installer installs exactly that release. To install an older version,
+download the installer from that version's release
+(`https://github.com/jahanson/spanreed/releases/download/app-v0.2.0/Install-Spanreed.ps1`). Releases before the installer existed
 (0.1.0) are installed by unzipping the app zip by hand.
 
 ```powershell
@@ -47,7 +55,7 @@ installer never touches.
 1. Its own Authenticode signature: Valid, timestamped, publisher `Joseph Hanson`. Run from the repository
    source (unsigned, with placeholders), it refuses to start.
 2. The app zip's SHA-256 against the value signed into the installer. That one signature therefore covers
-   every file in the zip, including the unsigned JSON, resource and addon files.
+   every file in the zip, including the unsigned JSON and resource files.
 3. Valid, timestamped `Joseph Hanson` signatures on `Spanreed.exe`, `Spanreed.dll` and `Spanreed.Core.dll`,
    and the release version in `Spanreed.dll`. It never runs the app to check.
 

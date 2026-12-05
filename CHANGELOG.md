@@ -1,33 +1,27 @@
 # Changelog
 
-All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
-so each section must state what was actually verified.
+All notable changes to the desktop app are recorded here; the addon has its own `addon/CHANGELOG.md`.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below, so each section
+must state what was actually verified.
 
 ## [Unreleased]
 
 ### Added
 
-- API probe. The addon records which of 57 game APIs the client has, once per game build and on
-  `/spanreed probe`, which also prints the result. The feed shows it as "Game API check".
-- The addon records world catalog observations by ID within each session in `SpanreedDB.catalog`.
-  - NPCs keep their name, level range, classification, type, reaction and services. Nearby sightings use
-    0.5% map cells. During combat, changing targets records available NPC details and skips the range check.
-  - Vendor inventories retain previously observed items across partial refreshes. Each item records price,
-    stack size, current stock and the most copies observed.
-  - Trainers accumulate services across filters, visits and delayed updates. The addon reads Forever and
-    Classic Era trainer rows, recording rank, category, cost, level, skill requirements, taught items and
-    the profession's next rank when available.
-  - Loot is counted per NPC or object and opening action across client languages. Pickpocketing and killing
-    the same NPC count separately, as do successive mining yields. Identifiable empty corpses count toward
-    drop rates, and fishing uses the loot window's fishing flag.
-  Players and player-controlled units are never recorded, and neither are the secret values the game
-  returns when unit identity is restricted. Vendor rows come from `C_MerchantFrame.GetItemInfo`, as in
-  Forever's UI.
 - Catalog sync. Each session writes its own catalog generation. The desktop client merges every saved
   generation once into `%LOCALAPPDATA%\Spanreed\catalog.json`. Counts add up, level ranges widen, and
   vendor items and trainer services accumulate across visits. The client acknowledges each merged
   generation through `Spanreed_Link`. The status line shows how many sessions were merged.
+- Updates, checked by the app. The app and the addon now have their own versions and their own releases
+  (`app-v<version>` and `addon-v<version>`). The app checks GitHub releases at start and every six hours,
+  updates the addon in every install that has it, and installs a newer app beside the current one,
+  verified by the release's SHA-256 and the publisher's signature, for the next start.
+
+### Changed
+
+- `Version.props` is now the app's version only. The addon's version is its TOC's `## Version:`, with its
+  own changelog in `addon/CHANGELOG.md`.
 
 ## [0.1.2] - 2026-12-05
 
