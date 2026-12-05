@@ -79,6 +79,60 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         catalog.MergeFrom("other-install", file.Catalog) == 1 && catalog.Loot["npc:299"].Opens == 3);
 }
 
+// Filtered visits from different accounts can reach the desktop in any order.
+{
+    var temp = Directory.CreateTempSubdirectory("spanreed-catalog-");
+    try
+    {
+        var paths = new SpanreedPaths(temp.FullName);
+        // The first desktop catalog format timestamped the whole visit, without per-row timestamps.
+        File.WriteAllText(paths.CatalogFile, """
+            { "vendors": { "7": { "seenAt": 20, "items": { "1": { "price": 100, "stack": 5, "limit": 1, "available": 1 } } } },
+              "trainers": { "9": { "seenAt": 20, "viewer": "First", "services": [
+                { "name": "Frost Armor", "rank": "Rank 1", "cost": 10, "level": 4, "step": true }
+              ] } } }
+            """);
+        var catalog = paths.LoadCatalog();
+        var latest = SavedVariablesParser.Parse("""
+            G = { t=40, vendor={ [7]={ items={ [2]={ t=15, price=80, limit=2 }, [3]={ price=700, limit=-1 } } } },
+                  trainer={ [9]={ viewer="Latest", services={
+                      { name="Frost Armor", rank="Rank 2", cost=300, step=true },
+                      { t=15, name="Frost Armor", rank="Rank 1", cost=5 }
+                  } } } }
+            """u8)["G"].AsTable!;
+        catalog.MergeFrom("latest", [new CatalogGeneration(1, latest)]);
+        paths.SaveCatalog(catalog);
+        catalog = paths.LoadCatalog();
+        var earlier = SavedVariablesParser.Parse("""
+            G = { t=30, vendor={ [7]={ items={ [1]={ price=90, limit=0 }, [2]={ price=70, limit=0 },
+                      [3]={ price=600, limit=3 }, [4]={ price=6, limit=2 } } } },
+                  trainer={ [9]={ viewer="Earlier", services={
+                      { name="Frost Armor", rank="Rank 1", cost=20, step=true },
+                      { name="Frost Armor", rank="Rank 2", cost=200, item=123 },
+                      { name="Frost Armor", rank="Rank 3", cost=600 }
+                  } } } }
+            """u8)["G"].AsTable!;
+        catalog.MergeFrom("earlier", [new CatalogGeneration(1, earlier)]);
+        var first = SavedVariablesParser.Parse("""
+            G = { t=10, vendor={ [7]={ items={ [1]={ price=150, limit=5, available=4 } } } } }
+            """u8)["G"].AsTable!;
+        catalog.MergeFrom("first", [new CatalogGeneration(1, first)]);
+        var vendor = catalog.Vendors["7"];
+        Check("catalog: partial vendor visits retain other stock and honor each item's observation time",
+            vendor.SeenAt == 40 && vendor.Items.Count == 4 && vendor.Items["1"] is { Price: 90, Available: 0, Limit: 5, Stack: 5 }
+            && vendor.Items["2"] is { Price: 70, Available: 0, Limit: 2 } && vendor.Items["3"] is { Price: 700, Limit: -1 });
+        var trainer = catalog.Trainers["9"];
+        Check("catalog: filtered trainer visits merge distinct ranks and backfill missing details across restarts",
+            trainer.Services.Count == 3 && trainer.Services[0] is { Rank: "Rank 1", Cost: 20, Level: 4 }
+            && trainer.Services[1] is { Rank: "Rank 2", Cost: 300, Item: 123 }
+            && trainer.Services[2] is { Rank: "Rank 3", Cost: 600 });
+        Check("catalog: only the latest viewer's next profession rank remains marked",
+            trainer.Viewer == "Latest" && trainer.SeenAt == 40
+            && trainer.Services.Where(s => s.Step == true).Select(s => s.Rank).SequenceEqual(["Rank 2"]));
+    }
+    finally { temp.Delete(recursive: true); }
+}
+
 // --- product.db ----------------------------------------------------------------------------
 {
     var db = new ProtoWriter();

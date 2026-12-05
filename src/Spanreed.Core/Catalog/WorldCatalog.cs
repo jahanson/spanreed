@@ -9,7 +9,7 @@ public sealed record CatalogGeneration(long Number, LuaTable Data);
 /// <summary>
 /// Facts about the world that the addon collected, merged across every session and every account. Each
 /// generation the addon saves is a delta: counts add up, level ranges widen, services accumulate, and the
-/// newest vendor and trainer snapshots win.
+/// vendor items and trainer services accumulate across partial snapshots.
 /// </summary>
 public sealed class WorldCatalog
 {
@@ -75,49 +75,92 @@ public sealed class WorldCatalog
     private void MergeVendor(string id, LuaTable v, long sessionStart)
     {
         long seenAt = Long(v["t"]) ?? sessionStart;
-        Vendors.TryGetValue(id, out var existing);
-        if (existing is not null && existing.SeenAt > seenAt) return;
-        var record = new VendorRecord { SeenAt = seenAt };
+        if (!Vendors.TryGetValue(id, out var record)) Vendors[id] = record = new VendorRecord();
+        // Earlier catalog files only timestamped the parent snapshot.
+        foreach (var existing in record.Items.Values) existing.SeenAt ??= record.SeenAt;
+        record.SeenAt = Math.Max(record.SeenAt, seenAt);
         foreach (var (itemId, value) in Entries(v["items"].AsTable))
         {
             if (value.AsTable is not { } item) continue;
             long? limit = Long(item["limit"]);
-            // A limited item's stock limit is the most ever seen; buying copies only lowers "available".
-            if (limit is >= 0 && existing?.Items.GetValueOrDefault(itemId)?.Limit is long before && before > limit) limit = before;
-            record.Items[itemId] = new VendorItem
+            var observed = new VendorItem
             {
+                SeenAt = Long(item["t"]) ?? seenAt,
                 Price = Long(item["price"]),
                 Stack = Long(item["stack"]),
                 Limit = limit,
-                Available = Long(item["available"]) ?? Long(item["limit"]),
+                Available = Long(item["available"]) ?? limit,
                 ExtendedCost = item["extended"].AsBoolean,
             };
+            if (record.Items.TryGetValue(itemId, out var existing))
+            {
+                // Keep the newer price and current stock even if saves arrive out of order.
+                if (existing.SeenAt > observed.SeenAt) (observed, existing) = (existing, observed);
+                observed.Price ??= existing.Price;
+                observed.Stack ??= existing.Stack;
+                observed.Available ??= existing.Available;
+                observed.Limit ??= existing.Limit;
+                if (observed.Limit is >= 0 && existing.Limit > observed.Limit) observed.Limit = existing.Limit;
+            }
+            record.Items[itemId] = observed;
         }
-        Vendors[id] = record;
     }
 
     private void MergeTrainer(string id, LuaTable t, long sessionStart)
     {
         long seenAt = Long(t["t"]) ?? sessionStart;
-        if (Trainers.TryGetValue(id, out var existing) && existing.SeenAt > seenAt) return;
-        var record = new TrainerRecord { SeenAt = seenAt, Viewer = t["viewer"].AsString };
+        if (!Trainers.TryGetValue(id, out var record)) Trainers[id] = record = new TrainerRecord();
+        bool latestVisit = seenAt >= record.SeenAt;
+        var indices = new Dictionary<(string Name, string? Rank), int>();
+        for (int i = 0; i < record.Services.Count; i++)
+        {
+            var service = record.Services[i];
+            service.SeenAt ??= record.SeenAt;
+            indices[(service.Name, service.Rank)] = i;
+            if (latestVisit) service.Step = null;
+        }
+        if (latestVisit)
+        {
+            record.SeenAt = seenAt;
+            record.Viewer = t["viewer"].AsString;
+        }
         foreach (var (_, value) in Entries(t["services"].AsTable))
         {
             if (value.AsTable is not { } s || s["name"].AsString is not { } name) continue;
-            record.Services.Add(new TrainerService
+            var observed = new TrainerService
             {
+                SeenAt = Long(s["t"]) ?? seenAt,
                 Name = name,
                 Rank = s["rank"].AsString,
                 Category = s["category"].AsString,
-                Step = s["step"].AsBoolean ? true : null,
                 Cost = Long(s["cost"]),
                 Level = Long(s["level"]),
                 Skill = s["skill"].AsString,
                 SkillRank = Long(s["skillRank"]),
                 Item = Long(s["item"]),
-            });
+            };
+            var key = (name, observed.Rank);
+            bool? step = latestVisit && s["step"].AsBoolean ? true : null;
+            if (indices.TryGetValue(key, out int index))
+            {
+                var existing = record.Services[index];
+                if (!latestVisit) step = existing.Step;
+                if (existing.SeenAt > observed.SeenAt) (observed, existing) = (existing, observed);
+                observed.Category ??= existing.Category;
+                observed.Cost ??= existing.Cost;
+                observed.Level ??= existing.Level;
+                observed.Skill ??= existing.Skill;
+                observed.SkillRank ??= existing.SkillRank;
+                observed.Item ??= existing.Item;
+                record.Services[index] = observed;
+            }
+            else
+            {
+                indices[key] = record.Services.Count;
+                record.Services.Add(observed);
+            }
+            observed.Step = step;
         }
-        Trainers[id] = record;
     }
 
     private void MergeLoot(string key, LuaTable l)
@@ -167,6 +210,7 @@ public sealed class VendorRecord
 
 public sealed class VendorItem
 {
+    public long? SeenAt { get; set; }
     public long? Price { get; set; }
     public long? Stack { get; set; }
     /// <summary>-1 for unlimited stock, otherwise the most copies ever seen in stock.</summary>
@@ -178,13 +222,14 @@ public sealed class VendorItem
 public sealed class TrainerRecord
 {
     public long SeenAt { get; set; }
-    /// <summary>The character whose trainer window this was; the window lists what its filters show.</summary>
+    /// <summary>The character from the latest trainer visit. The next rank applies to this viewer.</summary>
     public string? Viewer { get; set; }
     public List<TrainerService> Services { get; set; } = [];
 }
 
 public sealed class TrainerService
 {
+    public long? SeenAt { get; set; }
     public string Name { get; set; } = "";
     public string? Rank { get; set; }
     public string? Category { get; set; }
