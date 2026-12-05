@@ -120,8 +120,15 @@ public sealed partial class MainWindow : Window
         foreach (var e in result.NewEvents) AddEvent(e, countToday: true);
         if (result.UploadError is { } error)
             ShowNotice(InfoBarSeverity.Warning, "Upload failed", $"{error}. Events stay in the addon until the endpoint accepts them.");
-        else if (result.NewEvents.Count > 0)
-            StatusDetail.Text = $"Synced {result.NewEvents.Count} new event{(result.NewEvents.Count == 1 ? "" : "s")} from {result.Account}. Acknowledged through #{result.Ack}.";
+        else if (result.NewEvents.Count > 0 || result.CatalogGenerations > 0)
+        {
+            var parts = new List<string>(2);
+            if (result.NewEvents.Count > 0)
+                parts.Add($"Synced {result.NewEvents.Count} new event{(result.NewEvents.Count == 1 ? "" : "s")} from {result.Account}. Acknowledged through #{result.Ack}.");
+            if (result.CatalogGenerations > 0)
+                parts.Add($"Merged {result.CatalogGenerations} catalog session{(result.CatalogGenerations == 1 ? "" : "s")} ({_engine.Catalog.Npcs.Count} NPCs known).");
+            StatusDetail.Text = string.Join(" ", parts);
+        }
         UpdateStats();
     }
 
@@ -172,7 +179,7 @@ public sealed partial class MainWindow : Window
         if ((sender as FrameworkElement)?.Tag is not InstallItem item) return;
         try
         {
-            AddonFiles.Install(item.Install, Path.Combine(AppContext.BaseDirectory, "addon", "Spanreed"), _engine.AcksFor(item.Install));
+            AddonFiles.Install(item.Install, Path.Combine(AppContext.BaseDirectory, "addon", "Spanreed"), _engine.AcksFor(item.Install), _engine.CatalogAcksFor(item.Install));
             item.Refresh();
             ShowNotice(InfoBarSeverity.Success, "Addon installed",
                 "Restart WoW once so it sees the new addon folders. After that, /spanreed sync sends events right away.");

@@ -10,7 +10,7 @@ so each section must state what was actually verified.
 
 - API probe. The addon records which of 57 game APIs the client has, once per game build and on
   `/spanreed probe`, which also prints the result. The feed shows it as "Game API check".
-- World catalog, first lane. The addon keeps `SpanreedDB.catalog`, merged by id so it stays bounded:
+- World catalog, first lane. The addon keeps `SpanreedDB.catalog`, merged by id within each session:
   - NPCs: name, level range, classification, type, reaction, services, and sightings per 0.5% map cell
     (counted only within talking range).
   - Vendors: each item's price, stack, current stock and stock limit (the most copies ever seen, so buying
@@ -22,7 +22,11 @@ so each section must state what was actually verified.
     windows included, and a reopened window keeps the action it was opened with.
   Players and player-controlled units are never recorded, and neither are the secret values the game
   returns when unit identity is restricted. Vendor rows come from `C_MerchantFrame.GetItemInfo`, as in
-  Forever's UI. The desktop client doesn't read the catalog yet.
+  Forever's UI.
+- Catalog sync. Each session writes its own catalog generation. The desktop client merges every saved
+  generation once into `%LOCALAPPDATA%\Spanreed\catalog.json` (counts add up, level ranges widen, the
+  newest vendor and trainer lists win) and acknowledges it through `Spanreed_Link`, so the addon drops
+  what was merged. The status line shows how many sessions were merged.
 
 ## [0.1.2] - 2026-12-05
 

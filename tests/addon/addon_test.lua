@@ -150,7 +150,8 @@ units.target = { guid = "Creature-0-4372-0-11-1860-0000AAAAAA", name = "Voidwalk
 fire(f, "PLAYER_TARGET_CHANGED")
 fire(f, "PLAYER_LOGOUT")
 
-local cat = SpanreedDB.catalog
+local cat = SpanreedDB.catalog.gens[SpanreedDB.catalog.gen]
+check("catalog: the first session writes generation 1", SpanreedDB.catalog.gen == 1 and SpanreedDB.catalog.v == 1)
 local vendor = cat.vendor[1250]
 check("vendor: items by id with price, stack and limited stock", vendor and vendor.items[2320].price == 10
   and vendor.items[2320].limit == -1 and vendor.items[6270].price == 200)
@@ -235,10 +236,19 @@ check("/spanreed probe records a fresh probe", #SpanreedDB.events == 5 and Spanr
 GetBuildInfo = function() return "1.60.2", "71400", "Dec 9 2026", 16002 end
 fire(f, "PLAYER_LOGIN")
 check("a new game build is probed again", SpanreedDB.events[7].k == "probe" and SpanreedDB.events[7].build == "71400")
+check("catalog: a new session opens a new generation and keeps the unmerged one",
+  SpanreedDB.catalog.gen == 2 and SpanreedDB.catalog.gens[1] ~= nil and SpanreedDB.catalog.gens[2] ~= nil)
 SpanreedLink = { ack = { other = 99 } }
 f = load()
 fire(f, "ADDON_LOADED", "Spanreed")
 check("another install's ack is ignored", #SpanreedDB.events == 7)
+check("catalog: an empty generation is dropped, never reused", SpanreedDB.catalog.gen == 3
+  and SpanreedDB.catalog.gens[2] == nil and SpanreedDB.catalog.gens[1] ~= nil)
+SpanreedLink = { ack = {}, catalog = { [id] = 1 } }
+f = load()
+fire(f, "ADDON_LOADED", "Spanreed")
+check("catalog: merged generations are dropped", SpanreedDB.catalog.gens[1] == nil and SpanreedDB.catalog.gens[3] == nil
+  and SpanreedDB.catalog.gen == 4 and SpanreedDB.catalog.gens[4] ~= nil)
 
 io.write(failures == 0 and "addon: all passed\n" or ("addon: " .. failures .. " failed\n"))
 os.exit(failures == 0 and 0 or 1)

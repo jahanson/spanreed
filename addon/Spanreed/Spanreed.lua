@@ -127,6 +127,10 @@ end
 -- World catalog: facts about NPCs, vendors, trainers and loot, merged by id so the file stays bounded no
 -- matter how long you play. It sits beside the event journal in SpanreedDB.catalog. Every API call is
 -- guarded, because the probe above is how we learn what WoW Forever really has.
+--
+-- Each session writes into its own generation (SpanreedDB.catalog.gens[n]). The game saves the file when
+-- the session ends, so a saved generation never changes again and the desktop client merges each one
+-- exactly once, then acknowledges it through Spanreed_Link (SpanreedLink.catalog[install id]).
 local CATALOG_VERSION = 1
 local GRID = 200 -- sightings are counted per 0.5% map cell
 
@@ -139,18 +143,36 @@ local function api(path)
   return nil
 end
 
-local function catalog()
+local current -- this session's generation
+
+local function isEmpty(gen)
+  return next(gen.npc) == nil and next(gen.vendor) == nil and next(gen.trainer) == nil and next(gen.loot) == nil
+end
+
+local function openGeneration()
   local c = db.catalog
-  if type(c) ~= "table" or c.v ~= CATALOG_VERSION then
-    c = { v = CATALOG_VERSION, gen = 1 }
+  if type(c) ~= "table" or c.v ~= CATALOG_VERSION or type(c.gens) ~= "table" then
+    c = { v = CATALOG_VERSION, gen = 0, gens = {} }
     db.catalog = c
   end
-  c.npc = c.npc or {}
-  c.vendor = c.vendor or {}
-  c.trainer = c.trainer or {}
-  c.loot = c.loot or {}
-  return c
+  -- Drop every generation the desktop client has merged.
+  local link = _G.SpanreedLink
+  local merged = link and type(link.catalog) == "table" and link.catalog[db.id]
+  if type(merged) == "number" then
+    for n in pairs(c.gens) do
+      if n <= merged then c.gens[n] = nil end
+    end
+  end
+  -- An empty generation carries nothing, so drop it rather than reuse it: the client may already have
+  -- merged it, and numbers must only grow for its watermark to stay right.
+  local last = c.gens[c.gen]
+  if last and isEmpty(last) then c.gens[c.gen] = nil end
+  c.gen = (tonumber(c.gen) or 0) + 1
+  c.gens[c.gen] = { t = time(), npc = {}, vendor = {}, trainer = {}, loot = {} }
+  current = c.gens[c.gen]
 end
+
+local function catalog() return current end
 
 -- WoW Forever has the mainline "secret values" rules: when unit identity is restricted, APIs such as
 -- UnitGUID and UnitCreatureType return values an addon can't read, compare or test. The catalog treats
@@ -203,7 +225,7 @@ end
 -- What the player can see about an NPC; where is only counted when the NPC is close enough to talk to,
 -- because the game reports the player's position, not the NPC's.
 local function noteNpc(unit, service, near)
-  if not db then return nil end
+  if not current then return nil end
   local id = npcIdOf(unit)
   if not id then return nil end
   local npcs = catalog().npc
@@ -354,7 +376,7 @@ end
 
 local function recordLoot()
   local count = api("GetNumLootItems")
-  if not count then return end
+  if not count or not current then return end
   local slotLink = api("GetLootSlotLink")
   local slotInfo = api("GetLootSlotInfo")
   local sources = api("GetLootSourceInfo")
@@ -432,6 +454,7 @@ function handlers.ADDON_LOADED(name)
   db.nextSeq = db.nextSeq or 1
   db.events = db.events or {}
   prune()
+  openGeneration()
 end
 
 function handlers.PLAYER_LOGIN()

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Spanreed.Core;
+using Spanreed.Core.Catalog;
 using Spanreed.Core.Lua;
 using Spanreed.Core.Sync;
 using Spanreed.Core.Wow;
@@ -50,6 +51,32 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     var probeText = EventFormatter.Describe(probe);
     Check("addon output: probe feed text counts present APIs", probeText.Title.StartsWith("Game API check: ", StringComparison.Ordinal)
         && probeText.Title.EndsWith(" present", StringComparison.Ordinal) && probeText.Detail.StartsWith("Missing: ", StringComparison.Ordinal));
+
+    // --- World catalog generations ---
+    Check("catalog: the first session is generation 1", file.Catalog.Count == 1 && file.Catalog[0].Number == 1);
+    var catalog = new WorldCatalog();
+    Check("catalog: one generation merged", catalog.MergeFrom(file.Source, file.Catalog) == 1 && catalog.Merged[file.Source] == 1);
+    var npc = catalog.Npcs["299"];
+    Check("catalog: NPC name, level and type", npc is { Name: "Diseased Young Wolf", MinLevel: 2, MaxLevel: 2, CreatureType: "Beast" });
+    Check("catalog: vendor keeps the stock limit after the last copy is bought",
+        catalog.Vendors["1250"].Items["6270"] is { Limit: 1, Available: 0, Price: 200 } && catalog.Vendors["1250"].Items["2320"].Limit == -1);
+    Check("catalog: NPC services sorted", catalog.Npcs["1250"].Services.SequenceEqual(["repair", "vendor"]));
+    var services = catalog.Trainers["1103"].Services;
+    Check("catalog: trainer rows in order with step, rank and category",
+        services.Count == 3 && services[0] is { Name: "Journeyman Tailoring", Step: true, Level: 10 }
+        && services[1] is { Category: "Pants", Item: 4343, Skill: "Tailoring", SkillRank: 30, Step: null }
+        && services[2] is { Rank: "Rank 2", Category: "Frost" });
+    Check("catalog: loot by source", catalog.Loot["npc:299"] is { Opens: 1 } kill && kill.Items["2672"].Total == 2
+        && catalog.Loot["npc:299|Skinning"].Items["7286"].Drops == 1 && catalog.Loot["npc:524"] is { Opens: 1, Items.Count: 0 });
+    Check("catalog: merging the same generations again adds nothing", catalog.MergeFrom(file.Source, file.Catalog) == 0
+        && catalog.Loot["npc:299"].Opens == 1);
+    var cell = catalog.Npcs["1250"].Seen.Keys.Single();
+    Check("catalog: a later session adds counts and keeps the most stock seen",
+        catalog.MergeFrom(file.Source, [new CatalogGeneration(2, file.Catalog[0].Data)]) == 1
+        && catalog.Loot["npc:299"].Opens == 2 && catalog.Loot["npc:299"].Items["7073"].Drops == 2
+        && catalog.Npcs["1250"].Seen[cell] == 2 && catalog.Vendors["1250"].Items["6270"].Limit == 1 && catalog.Merged[file.Source] == 2);
+    Check("catalog: another install's generations have their own watermark",
+        catalog.MergeFrom("other-install", file.Catalog) == 1 && catalog.Loot["npc:299"].Opens == 3);
 }
 
 // --- product.db ----------------------------------------------------------------------------
@@ -107,8 +134,11 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         {
             var first = await engine.IngestFileAsync(install, svFile);
             Check("ingest: 6 new events, ack 6", first is { NewEvents.Count: 6, Ack: 6 });
+            Check("ingest: the catalog generation is merged and saved", first is { CatalogGenerations: 1 } && File.Exists(paths.CatalogFile)
+                && engine.Catalog.Loot["npc:299"].Opens == 1);
             var again = await engine.IngestFileAsync(install, svFile);
-            Check("ingest: the same file twice adds nothing", again is { NewEvents.Count: 0 });
+            Check("ingest: the same file twice adds nothing", again is { NewEvents.Count: 0, CatalogGenerations: 0 }
+                && engine.Catalog.Loot["npc:299"].Opens == 1);
             var lines = Directory.GetFiles(paths.JournalDir).Sum(f => File.ReadAllLines(f).Length);
             Check("journal: 6 lines", lines == 6);
             Check("journal: reads back newest events", engine.Journal.ReadRecent(3).Select(e => e.Seq).SequenceEqual([4L, 5, 6]));
@@ -116,6 +146,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
             var link = SavedVariablesParser.Parse(File.ReadAllBytes(Path.Combine(install.AddOnsPath, "Spanreed_Link", "Link.lua")));
             var source = first!.Source;
             Check("link: Link.lua parses and acks the source at 6", link["SpanreedLink"].AsTable!["ack"].AsTable![source].AsInt64 == 6);
+            Check("link: Link.lua acks catalog generation 1", link["SpanreedLink"].AsTable!["catalog"].AsTable![source].AsInt64 == 1);
             var linkToc = File.ReadAllText(Path.Combine(install.AddOnsPath, "Spanreed_Link", "Spanreed_Link.toc"));
             Check("link: TOC uses the install's interface number", linkToc.StartsWith("## Interface: 16001", StringComparison.Ordinal));
             Check("link: TOC carries the source version", linkToc.Contains($"## Version: {SpanreedVersion.Value}\n", StringComparison.Ordinal));
@@ -127,6 +158,17 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
             var third = await engine.IngestFileAsync(install, svFile);
             Check("ingest: only the new event 7 is added", third is { NewEvents.Count: 1, Ack: 7 } && third.NewEvents[0].Kind == "death");
         }
+
+        // A restarted client reads its watermark back from catalog.json, so nothing is merged twice.
+        using (var engine = new SyncEngine(paths))
+        {
+            var restarted = await engine.IngestFileAsync(install, svFile);
+            Check("catalog: a restarted client merges nothing twice", restarted is { CatalogGenerations: 0 }
+                && engine.Catalog.Loot["npc:299"].Opens == 1 && engine.Catalog.Merged[restarted.Source] == 1);
+        }
+        File.WriteAllText(paths.CatalogFile, "{ not json");
+        Check("catalog: an unreadable catalog.json is set aside, not overwritten", paths.LoadCatalog().Npcs.Count == 0
+            && !File.Exists(paths.CatalogFile) && Directory.GetFiles(paths.Root, "catalog.json.unreadable-*").Length == 1);
 
         Check("paths: per-character SavedVariables are ignored",
             !SyncEngine.IsAccountWideFile(Path.Combine(install.AccountsPath, "ACCOUNT1", "Horizon", "Veriwind", "SavedVariables", "Spanreed.lua")));
@@ -140,6 +182,9 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
             engine.Settings.Endpoint = "https://example.invalid/ingest";
             var failed = await engine.IngestFileAsync(install, svFile);
             Check("upload: a 500 keeps the ack at 0 so the addon keeps everything", failed is { Ack: 0, UploadError: not null });
+            var uploadLink = SavedVariablesParser.Parse(File.ReadAllBytes(Path.Combine(install.AddOnsPath, "Spanreed_Link", "Link.lua")));
+            Check("upload: the catalog is acked once merged here, endpoint or not",
+                uploadLink["SpanreedLink"].AsTable!["catalog"].AsTable![failed!.Source].AsInt64 == 1);
             handler.Status = HttpStatusCode.OK;
             var ok = await engine.IngestFileAsync(install, svFile);
             Check("upload: after a 200 the ack moves to 7", ok is { Ack: 7, UploadError: null });

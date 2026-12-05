@@ -2,132 +2,137 @@
 SpanreedDB = {
 	["catalog"] = {
 		["gen"] = 1,
-		["loot"] = {
-			["npc:299"] = {
-				["items"] = {
-					[2672] = {
-						["drops"] = 1,
-						["total"] = 2,
+		["gens"] = {
+			{
+				["loot"] = {
+					["npc:299"] = {
+						["items"] = {
+							[2672] = {
+								["drops"] = 1,
+								["total"] = 2,
+							},
+							[7073] = {
+								["drops"] = 1,
+								["total"] = 1,
+							},
+						},
+						["opens"] = 1,
 					},
-					[7073] = {
-						["drops"] = 1,
-						["total"] = 1,
+					["npc:299|Skinning"] = {
+						["items"] = {
+							[7286] = {
+								["drops"] = 1,
+								["total"] = 1,
+							},
+						},
+						["opens"] = 1,
+					},
+					["npc:524"] = {
+						["items"] = {
+						},
+						["opens"] = 1,
 					},
 				},
-				["opens"] = 1,
-			},
-			["npc:299|Skinning"] = {
-				["items"] = {
-					[7286] = {
-						["drops"] = 1,
-						["total"] = 1,
+				["npc"] = {
+					[1103] = {
+						["class"] = "normal",
+						["maxLevel"] = 12,
+						["minLevel"] = 12,
+						["name"] = "Eldrin",
+						["reaction"] = 4,
+						["seen"] = {
+							["37:83:130"] = 1,
+						},
+						["services"] = {
+							["trainer"] = true,
+						},
+						["t"] = 1764900012,
+						["type"] = "Humanoid",
+					},
+					[1250] = {
+						["class"] = "normal",
+						["maxLevel"] = 10,
+						["minLevel"] = 10,
+						["name"] = "Drake Lindgren",
+						["reaction"] = 4,
+						["seen"] = {
+							["37:83:130"] = 1,
+						},
+						["services"] = {
+							["repair"] = true,
+							["vendor"] = true,
+						},
+						["t"] = 1764900010,
+						["type"] = "Humanoid",
+					},
+					[299] = {
+						["class"] = "normal",
+						["maxLevel"] = 2,
+						["minLevel"] = 2,
+						["name"] = "Diseased Young Wolf",
+						["reaction"] = 2,
+						["seen"] = {
+							["37:83:130"] = 1,
+						},
+						["t"] = 1764900014,
+						["type"] = "Beast",
 					},
 				},
-				["opens"] = 1,
-			},
-			["npc:524"] = {
-				["items"] = {
+				["t"] = 1764900002,
+				["trainer"] = {
+					[1103] = {
+						["services"] = {
+							{
+								["cost"] = 500,
+								["level"] = 10,
+								["name"] = "Journeyman Tailoring",
+								["skill"] = "Tailoring",
+								["skillRank"] = 50,
+								["step"] = true,
+							}, -- [1]
+							{
+								["category"] = "Pants",
+								["cost"] = 50,
+								["item"] = 4343,
+								["level"] = 5,
+								["name"] = "Brown Linen Pants",
+								["skill"] = "Tailoring",
+								["skillRank"] = 30,
+							}, -- [2]
+							{
+								["category"] = "Frost",
+								["cost"] = 100,
+								["level"] = 10,
+								["name"] = "Frost Armor",
+								["rank"] = "Rank 2",
+							}, -- [3]
+						},
+						["t"] = 1764900013,
+						["viewer"] = "Veriwind-Horizon",
+					},
 				},
-				["opens"] = 1,
-			},
-		},
-		["npc"] = {
-			[1103] = {
-				["class"] = "normal",
-				["maxLevel"] = 12,
-				["minLevel"] = 12,
-				["name"] = "Eldrin",
-				["reaction"] = 4,
-				["seen"] = {
-					["37:83:130"] = 1,
+				["vendor"] = {
+					[1250] = {
+						["items"] = {
+							[2320] = {
+								["available"] = -1,
+								["limit"] = -1,
+								["price"] = 10,
+								["stack"] = 1,
+							},
+							[6270] = {
+								["available"] = 0,
+								["limit"] = 1,
+								["price"] = 200,
+								["stack"] = 1,
+							},
+						},
+						["t"] = 1764900011,
+					},
 				},
-				["services"] = {
-					["trainer"] = true,
-				},
-				["t"] = 1764900011,
-				["type"] = "Humanoid",
-			},
-			[1250] = {
-				["class"] = "normal",
-				["maxLevel"] = 10,
-				["minLevel"] = 10,
-				["name"] = "Drake Lindgren",
-				["reaction"] = 4,
-				["seen"] = {
-					["37:83:130"] = 1,
-				},
-				["services"] = {
-					["repair"] = true,
-					["vendor"] = true,
-				},
-				["t"] = 1764900009,
-				["type"] = "Humanoid",
-			},
-			[299] = {
-				["class"] = "normal",
-				["maxLevel"] = 2,
-				["minLevel"] = 2,
-				["name"] = "Diseased Young Wolf",
-				["reaction"] = 2,
-				["seen"] = {
-					["37:83:130"] = 1,
-				},
-				["t"] = 1764900013,
-				["type"] = "Beast",
-			},
-		},
-		["trainer"] = {
-			[1103] = {
-				["services"] = {
-					{
-						["cost"] = 500,
-						["level"] = 10,
-						["name"] = "Journeyman Tailoring",
-						["skill"] = "Tailoring",
-						["skillRank"] = 50,
-						["step"] = true,
-					}, -- [1]
-					{
-						["category"] = "Pants",
-						["cost"] = 50,
-						["item"] = 4343,
-						["level"] = 5,
-						["name"] = "Brown Linen Pants",
-						["skill"] = "Tailoring",
-						["skillRank"] = 30,
-					}, -- [2]
-					{
-						["category"] = "Frost",
-						["cost"] = 100,
-						["level"] = 10,
-						["name"] = "Frost Armor",
-						["rank"] = "Rank 2",
-					}, -- [3]
-				},
-				["t"] = 1764900012,
-				["viewer"] = "Veriwind-Horizon",
-			},
+			}, -- [1]
 		},
 		["v"] = 1,
-		["vendor"] = {
-			[1250] = {
-				["items"] = {
-					[2320] = {
-						["available"] = -1,
-						["limit"] = -1,
-						["price"] = 10,
-						["stack"] = 1,
-					},
-					[6270] = {
-						["available"] = 0,
-						["limit"] = 1,
-						["price"] = 200,
-						["stack"] = 1,
-					},
-				},
-				["t"] = 1764900010,
-			},
-		},
 	},
 	["events"] = {
 		{
@@ -138,7 +143,7 @@ SpanreedDB = {
 			["map"] = 37,
 			["money"] = 123456,
 			["seq"] = 1,
-			["t"] = 1764900002,
+			["t"] = 1764900003,
 			["zone"] = "Elwynn Forest",
 		}, -- [1]
 		{
@@ -207,7 +212,7 @@ SpanreedDB = {
 			["k"] = "probe",
 			["probe"] = 1,
 			["seq"] = 2,
-			["t"] = 1764900003,
+			["t"] = 1764900004,
 			["version"] = "1.60.1",
 		}, -- [2]
 		{
@@ -216,7 +221,7 @@ SpanreedDB = {
 			["k"] = "money",
 			["money"] = 123956,
 			["seq"] = 3,
-			["t"] = 1764900004,
+			["t"] = 1764900005,
 		}, -- [3]
 		{
 			["c"] = "Veriwind-Horizon",
@@ -225,14 +230,14 @@ SpanreedDB = {
 			["k"] = "loot",
 			["name"] = "Linen Cloth",
 			["seq"] = 4,
-			["t"] = 1764900005,
+			["t"] = 1764900006,
 		}, -- [4]
 		{
 			["c"] = "Veriwind-Horizon",
 			["k"] = "quest_accepted",
 			["quest"] = 783,
 			["seq"] = 5,
-			["t"] = 1764900006,
+			["t"] = 1764900007,
 			["title"] = "A Threat Within",
 		}, -- [5]
 		{
@@ -240,13 +245,13 @@ SpanreedDB = {
 			["k"] = "logout",
 			["money"] = 123956,
 			["seq"] = 6,
-			["t"] = 1764900014,
+			["t"] = 1764900015,
 			["zone"] = "Elwynn Forest",
 		}, -- [6]
 	},
 	["id"] = "69323ca1ffffffff9474ba98",
 	["nextSeq"] = 7,
 	["probed"] = "1:71309",
-	["savedAt"] = 1764900015,
+	["savedAt"] = 1764900016,
 	["schema"] = 1,
 }

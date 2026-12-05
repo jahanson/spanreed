@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
+using Spanreed.Core.Catalog;
 using Spanreed.Core.Wow;
 
 namespace Spanreed.Core.Sync;
@@ -12,12 +13,14 @@ public sealed record IngestResult(
     IReadOnlyList<SpanreedEvent> NewEvents,
     int WaitingInFile,
     long Ack,
-    string? UploadError);
+    string? UploadError,
+    int CatalogGenerations = 0);
 
 /// <summary>
 /// Watches every install's WTF\Account\*\SavedVariables\Spanreed.lua. WoW rewrites that file at
 /// /reload, logout and disconnect; each rewrite is read, new events go to the journal (and the
-/// endpoint, if set), and Spanreed_Link is rewritten with the acknowledged sequence number.
+/// endpoint, if set), world catalog generations are merged into catalog.json, and Spanreed_Link is
+/// rewritten with the acknowledged sequence number and catalog generation.
 /// </summary>
 public sealed class SyncEngine : IDisposable
 {
@@ -31,6 +34,7 @@ public sealed class SyncEngine : IDisposable
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FileSystemWatcher> _watchers = [];
     private SpanreedState _state;
+    private readonly WorldCatalog _catalog;
 
     public SyncEngine(SpanreedPaths paths, HttpClient? http = null)
     {
@@ -38,11 +42,14 @@ public sealed class SyncEngine : IDisposable
         _journal = new Journal(paths.JournalDir);
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         _state = paths.LoadState();
+        _catalog = paths.LoadCatalog();
         Settings = paths.LoadSettings();
     }
 
     public SpanreedSettings Settings { get; }
     public Journal Journal => _journal;
+    /// <summary>The merged world catalog. Read it only from an <see cref="Ingested"/> handler or while idle.</summary>
+    public WorldCatalog Catalog => _catalog;
     public IReadOnlyList<WowInstall> Installs { get; private set; } = [];
 
     public event Action<IngestResult>? Ingested;
@@ -147,6 +154,11 @@ public sealed class SyncEngine : IDisposable
             if (fresh.Count > 0) _state.Journaled[file.Source] = fresh[^1].Seq;
             _state.SourceInstall[file.Source] = install.FlavorPath;
 
+            // The catalog file holds its own watermark, so it is saved before the link tells the addon to
+            // drop what was merged.
+            int catalogGenerations = _catalog.MergeFrom(file.Source, file.Catalog);
+            if (catalogGenerations > 0) _paths.SaveCatalog(_catalog);
+
             string? uploadError = null;
             if (!string.IsNullOrWhiteSpace(Settings.Endpoint))
                 uploadError = await UploadAsync(file, ct).ConfigureAwait(false);
@@ -154,10 +166,10 @@ public sealed class SyncEngine : IDisposable
             _paths.SaveState(_state);
             var acks = AcksFor(install);
             if (Directory.Exists(Path.Combine(install.AddOnsPath, AddonFiles.AddonName)))
-                AddonFiles.WriteLink(install, acks, DateTimeOffset.UtcNow);
+                AddonFiles.WriteLink(install, acks, DateTimeOffset.UtcNow, CatalogAcksFor(install));
 
             var result = new IngestResult(install, account, file.Source, fresh,
-                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError);
+                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError, catalogGenerations);
             Ingested?.Invoke(result);
             return result;
         }
@@ -179,6 +191,22 @@ public sealed class SyncEngine : IDisposable
         {
             if (!string.Equals(flavorPath, install.FlavorPath, StringComparison.OrdinalIgnoreCase)) continue;
             acks[source] = uploading ? _state.Uploaded.GetValueOrDefault(source) : _state.Journaled.GetValueOrDefault(source);
+        }
+        return acks;
+    }
+
+    /// <summary>
+    /// The newest catalog generation merged per addon install id. The catalog stays on this machine, so
+    /// merging it is delivery, with or without an endpoint.
+    /// </summary>
+    public IReadOnlyDictionary<string, long> CatalogAcksFor(WowInstall install)
+    {
+        var acks = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var (source, flavorPath) in _state.SourceInstall)
+        {
+            if (string.Equals(flavorPath, install.FlavorPath, StringComparison.OrdinalIgnoreCase)
+                && _catalog.Merged.TryGetValue(source, out long merged))
+                acks[source] = merged;
         }
         return acks;
     }

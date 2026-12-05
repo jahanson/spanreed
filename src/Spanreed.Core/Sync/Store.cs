@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Spanreed.Core.Catalog;
 
 namespace Spanreed.Core.Sync;
 
@@ -32,6 +33,7 @@ public sealed class SpanreedPaths(string root)
     public string JournalDir => Path.Combine(Root, "journal");
     public string StateFile => Path.Combine(Root, "state.json");
     public string SettingsFile => Path.Combine(Root, "settings.json");
+    public string CatalogFile => Path.Combine(Root, "catalog.json");
 
     public static SpanreedPaths Default() =>
         new(Environment.GetEnvironmentVariable("SPANREED_HOME") is { Length: > 0 } home
@@ -42,6 +44,19 @@ public sealed class SpanreedPaths(string root)
     public void SaveState(SpanreedState state) => Save(StateFile, state, StoreJson.Default.SpanreedState);
     public SpanreedSettings LoadSettings() => Load(SettingsFile, StoreJson.Default.SpanreedSettings) ?? new();
     public void SaveSettings(SpanreedSettings settings) => Save(SettingsFile, settings, StoreJson.Default.SpanreedSettings);
+    public WorldCatalog LoadCatalog()
+    {
+        if (!File.Exists(CatalogFile)) return new();
+        try { return JsonSerializer.Deserialize(File.ReadAllBytes(CatalogFile), CatalogJson.Default.WorldCatalog) ?? new(); }
+        catch (JsonException)
+        {
+            // Set an unreadable catalog aside rather than overwrite it with an empty one at the next save.
+            var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            File.Move(CatalogFile, CatalogFile + ".unreadable-" + stamp, overwrite: true);
+            return new();
+        }
+    }
+    public void SaveCatalog(WorldCatalog catalog) => Save(CatalogFile, catalog, CatalogJson.Default.WorldCatalog);
 
     private static T? Load<T>(string path, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) where T : class
     {
