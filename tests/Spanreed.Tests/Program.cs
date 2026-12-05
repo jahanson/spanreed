@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Spanreed.Core;
 using Spanreed.Core.Catalog;
@@ -394,7 +395,14 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         if (OperatingSystem.IsWindows())
         {
             var coreclr = Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "coreclr.dll");
-            Check("authenticode: a Microsoft-signed runtime file names its publisher", Authenticode.Publisher(coreclr) == "Microsoft Corporation");
+            // The oracle is .NET's own reader of the embedded signer certificate; it doesn't check the chain.
+#pragma warning disable SYSLIB0057
+            using var embedded = new X509Certificate2(X509Certificate.CreateFromSignedFile(coreclr));
+#pragma warning restore SYSLIB0057
+            var expected = embedded.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
+            var publisher = Authenticode.Publisher(coreclr);
+            Console.WriteLine($"  coreclr.dll signer: {publisher ?? "(none)"}; embedded certificate: {expected}");
+            Check("authenticode: a runtime file signed by Microsoft names its signer", publisher is not null && publisher == expected);
             Check("authenticode: an unsigned file has no publisher", Authenticode.Publisher(Path.Combine(installed, "Spanreed.exe")) is null);
         }
     }
