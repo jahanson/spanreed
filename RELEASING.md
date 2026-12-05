@@ -54,6 +54,7 @@ Assets:
   addon release.
 - `Install-Spanreed.ps1`: the signed installer for this app release (see [INSTALLING.md](INSTALLING.md)). The
   workflow writes the version and the app zip's SHA-256 into it before signing, so its signature covers the zip.
+  The app's updater relies on this too: it installs an app zip only if this signed file names its hash.
 - `spanreed-addon-<version>.zip`: the `Spanreed` addon folder alone, for `Interface\AddOns`. The addon can't
   carry an Authenticode signature; the app checks its SHA-256 against the digest GitHub reports for the asset.
 - `SHA256SUMS.txt`: SHA-256 of that release's other assets.

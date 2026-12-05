@@ -16,7 +16,7 @@ Invoke-WebRequest https://github.com/jahanson/spanreed/releases/latest/download/
 
 After that, Spanreed updates itself: at start and every six hours it checks the app's and the addon's
 releases, updates the addon in every game folder that has it, and installs a newer app beside the current one
-(checked by SHA-256 and the publisher's signature). The new version starts the next time you open Spanreed, or
+(only when the release's signed installer names the zip's SHA-256). The new version starts the next time you open Spanreed, or
 right away from the notice's "Restart now". The Start Menu shortcut keeps naming the folder the installer
 created; that version hands off to the newest one. Turn this off under Updates in the app.
 

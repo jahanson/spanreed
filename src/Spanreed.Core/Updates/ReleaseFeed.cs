@@ -14,10 +14,17 @@ public enum ReleaseProduct
 
 public sealed record ReleaseAsset(string Name, Uri Url, long Size, string? Sha256);
 
-public sealed record ReleaseInfo(string Tag, ReleaseProduct Product, SemVersion Version, Uri Page, IReadOnlyList<ReleaseAsset> Assets)
+/// <param name="MarkedPrerelease">GitHub's own prerelease flag, which can be set on a release whose tag has no SemVer prerelease suffix.</param>
+public sealed record ReleaseInfo(string Tag, ReleaseProduct Product, SemVersion Version, Uri Page, IReadOnlyList<ReleaseAsset> Assets,
+    bool MarkedPrerelease = false)
 {
+    /// <summary>A prerelease by its version or by GitHub's flag; either keeps it out of automatic updates.</summary>
+    public bool IsPrerelease => MarkedPrerelease || Version.IsPrerelease;
+
+    public ReleaseAsset? Asset(string name) => Assets.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal));
+
     /// <summary>The file this release ships for its product: the win-x64 app zip or the addon zip.</summary>
-    public ReleaseAsset? Payload => Assets.FirstOrDefault(a => string.Equals(a.Name, PayloadName(Product, Version), StringComparison.Ordinal));
+    public ReleaseAsset? Payload => Asset(PayloadName(Product, Version));
 
     public static string PayloadName(ReleaseProduct product, SemVersion version) => product == ReleaseProduct.App
         ? $"spanreed-{version}-win-x64.zip"
@@ -33,20 +40,36 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
 {
     public const string DefaultRepository = "jahanson/spanreed";
     private const long MaxDownloadBytes = 512L * 1024 * 1024;
+    private const int MaxPages = 10;
 
     public string Repository { get; } = repository;
 
+    /// <summary>Releases per page. GitHub's maximum; tests use smaller pages.</summary>
+    internal int PageSize { get; init; } = 100;
+
+    /// <summary>
+    /// Every release, page by page. The two products release independently, so the newest of one can sit
+    /// behind many releases of the other.
+    /// </summary>
     public async Task<IReadOnlyList<ReleaseInfo>> ListAsync(CancellationToken ct = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases?per_page=100");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
-        AddUserAgent(request);
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"GitHub answered {(int)response.StatusCode} for {Repository}'s releases.", null, response.StatusCode);
-        var body = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        return Parse(JsonSerializer.Deserialize(body, ReleaseFeedJson.Default.GitHubReleaseArray) ?? []);
+        var all = new List<GitHubRelease>();
+        for (int page = 1; page <= MaxPages; page++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"https://api.github.com/repos/{Repository}/releases?per_page={PageSize}&page={page}");
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+            AddUserAgent(request);
+            using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"GitHub answered {(int)response.StatusCode} for {Repository}'s releases.", null, response.StatusCode);
+            var body = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            var releases = JsonSerializer.Deserialize(body, ReleaseFeedJson.Default.GitHubReleaseArray) ?? [];
+            all.AddRange(releases);
+            if (releases.Length < PageSize) break;
+        }
+        return Parse(all);
     }
 
     internal static List<ReleaseInfo> Parse(IEnumerable<GitHubRelease> releases)
@@ -64,7 +87,7 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
             }
             foreach (var product in Products(r.TagName))
             {
-                var info = new ReleaseInfo(r.TagName, product.Product, product.Version, page, assets);
+                var info = new ReleaseInfo(r.TagName, product.Product, product.Version, page, assets, r.Prerelease);
                 // A pre-split release counts only for a product it really carries.
                 if (!product.Legacy || info.Payload is not null) result.Add(info);
             }
@@ -87,18 +110,23 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
 
     /// <summary>The newest release of a product that has its payload; prereleases only when asked for.</summary>
     public static ReleaseInfo? Latest(IEnumerable<ReleaseInfo> releases, ReleaseProduct product, bool includePrereleases = false) =>
-        releases.Where(r => r.Product == product && r.Payload is not null && (includePrereleases || !r.Version.IsPrerelease))
+        releases.Where(r => r.Product == product && r.Payload is not null && (includePrereleases || !r.IsPrerelease))
             .OrderByDescending(r => r.Version)
             .FirstOrDefault();
 
+    /// <summary>Downloads a release's payload; see <see cref="DownloadAssetAsync"/>.</summary>
+    public Task<string> DownloadPayloadAsync(ReleaseInfo release, string path, CancellationToken ct = default) =>
+        DownloadAssetAsync(release, release.Payload ?? throw new InvalidOperationException($"{release.Tag} has no {release.Product} payload."), path, ct);
+
     /// <summary>
-    /// Downloads a release's payload to <paramref name="path"/> and checks its SHA-256 against the digest
-    /// GitHub reports for the asset, or the release's SHA256SUMS.txt when there is none. A mismatch deletes
-    /// the file and throws.
+    /// Downloads one of a release's assets to <paramref name="path"/> and checks its SHA-256 against the
+    /// digest GitHub reports for the asset, or the release's SHA256SUMS.txt when there is none. A mismatch
+    /// deletes the file and throws. These only show the file is the one the release holds; a signature is
+    /// what shows who made it.
     /// </summary>
-    public async Task DownloadPayloadAsync(ReleaseInfo release, string path, CancellationToken ct = default)
+    /// <returns>The file's SHA-256, lowercase hex.</returns>
+    public async Task<string> DownloadAssetAsync(ReleaseInfo release, ReleaseAsset asset, string path, CancellationToken ct = default)
     {
-        var asset = release.Payload ?? throw new InvalidOperationException($"{release.Tag} has no {release.Product} payload.");
         var expected = asset.Sha256 ?? await ChecksumFromSumsAsync(release, asset.Name, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"{release.Tag} publishes no SHA-256 for {asset.Name}.");
         string actual;
@@ -127,6 +155,7 @@ public sealed class ReleaseFeed(HttpClient http, string repository = ReleaseFeed
             }
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
                 throw new InvalidOperationException($"Checksum mismatch for {asset.Name}: the download is not the file {release.Tag} published.");
+            return actual;
         }
         catch
         {

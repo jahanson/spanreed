@@ -12,6 +12,7 @@ public static class AddonUpdater
     /// <summary>
     /// Downloads and checks an addon release once, into <c>cacheRoot\addon-&lt;version&gt;\Spanreed</c>, and
     /// returns that folder. The zip must hold only the Spanreed folder, with a TOC of the release's version.
+    /// A published folder is never replaced while it checks out, so a caller can copy from it safely.
     /// </summary>
     public static async Task<string> FetchAsync(ReleaseFeed feed, ReleaseInfo release, string cacheRoot, CancellationToken ct = default)
     {
@@ -36,8 +37,18 @@ public static class AddonUpdater
             var found = TocVersion(Path.Combine(payload, AddonFiles.AddonName));
             if (found != release.Version)
                 throw new InvalidOperationException($"{release.Tag}'s TOC says {found?.ToString() ?? "nothing"}, not {release.Version}.");
+            // Another fetch of this version may have published it meanwhile, and its caller may be copying
+            // from it: reuse a checked folder, and only clear one that fails the check.
+            if (TocVersion(addon) == release.Version) return addon;
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
-            Directory.Move(payload, folder);
+            try
+            {
+                Directory.Move(payload, folder);
+            }
+            catch (IOException) when (TocVersion(addon) == release.Version)
+            {
+                // Lost the race to publish; the other fetch's folder is just as good.
+            }
             return addon;
         }
         finally

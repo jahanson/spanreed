@@ -15,8 +15,10 @@ must state what was actually verified.
   generation through `Spanreed_Link`. The status line shows how many sessions were merged.
 - Updates, checked by the app. The app and the addon now have their own versions and their own releases
   (`app-v<version>` and `addon-v<version>`). The app checks GitHub releases at start and every six hours,
-  updates the addon in every install that has it, and installs a newer app beside the current one,
-  verified by the release's SHA-256 and the publisher's signature, for the next start.
+  updates the addon in every install that has it, and installs a newer app beside the current one for
+  the next start. The app zip must match the SHA-256 in the release's signed `Install-Spanreed.ps1`, so the
+  publisher's signature covers every file in it. A failure in one product or game folder doesn't stop the
+  others.
 
 ### Changed
 

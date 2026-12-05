@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Spanreed.Core.Updates;
 
@@ -35,16 +36,20 @@ public sealed record AppInstallLayout(string Root, SemVersion Current)
     }
 }
 
-public static class AppUpdater
+public static partial class AppUpdater
 {
     public const string ExpectedPublisher = "Joseph Hanson";
+    public const string InstallerName = "Install-Spanreed.ps1";
     private static readonly string[] SignedFiles = ["Spanreed.exe", "Spanreed.dll", "Spanreed.Core.dll"];
 
     /// <summary>
-    /// Installs an app release beside the running one, the way the installer does: download, check the
-    /// SHA-256, unpack into a staging folder, check each of Spanreed's binaries is signed by the expected
-    /// publisher and reports the release's version, then rename into InstallRoot\v&lt;version&gt; and point the
-    /// spanreed command at it. An existing version folder is never overwritten.
+    /// Installs an app release beside the running one. The release's signed Install-Spanreed.ps1 carries the
+    /// app zip's SHA-256, stamped before signing, so its signature covers every file in the zip, not only the
+    /// signed binaries. Steps: download the zip and the installer, check the installer is signed by the
+    /// expected publisher and names this version and this zip's hash, unpack into a staging folder, check
+    /// Spanreed's own binaries are signed and report the release's version, then rename into
+    /// InstallRoot\v&lt;version&gt; and point the spanreed command at it. An existing version folder is never
+    /// overwritten.
     /// </summary>
     /// <param name="publisherOf">Returns a file's verified Authenticode publisher, or null when it isn't validly signed.</param>
     /// <returns>The new version's folder.</returns>
@@ -61,7 +66,18 @@ public static class AppUpdater
         try
         {
             var zip = Path.Combine(stage, "app.zip");
-            await feed.DownloadPayloadAsync(release, zip, ct).ConfigureAwait(false);
+            var zipSha256 = await feed.DownloadPayloadAsync(release, zip, ct).ConfigureAwait(false);
+            var installer = Path.Combine(stage, InstallerName);
+            await feed.DownloadAssetAsync(release, release.Asset(InstallerName)
+                ?? throw new InvalidOperationException($"{release.Tag} has no {InstallerName}, which vouches for the zip."), installer, ct).ConfigureAwait(false);
+            var installerPublisher = publisherOf(installer);
+            if (!string.Equals(installerPublisher, ExpectedPublisher, StringComparison.Ordinal))
+                throw new InvalidOperationException($"{InstallerName} in {release.Tag} is not signed by {ExpectedPublisher} ({installerPublisher ?? "no valid signature"}).");
+            var (stampedVersion, stampedSha256) = ReadStamp(File.ReadAllText(installer));
+            if (!string.Equals(stampedVersion, release.Version.ToString(), StringComparison.Ordinal))
+                throw new InvalidOperationException($"{InstallerName} in {release.Tag} is for version {stampedVersion ?? "none"}.");
+            if (!string.Equals(stampedSha256, zipSha256, StringComparison.Ordinal))
+                throw new InvalidOperationException($"The app zip in {release.Tag} is not the one its signed {InstallerName} names.");
             var payload = Path.Combine(stage, "payload");
             ZipFile.ExtractToDirectory(zip, payload);
             foreach (var name in SignedFiles)
@@ -82,6 +98,20 @@ public static class AppUpdater
             if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
         }
     }
+
+    /// <summary>The version and zip SHA-256 the release workflow stamped into the installer, each only when it appears exactly once.</summary>
+    internal static (string? Version, string? Sha256) ReadStamp(string installer)
+    {
+        var versions = StampedVersion().Matches(installer);
+        var hashes = StampedSha256().Matches(installer);
+        return (versions.Count == 1 ? versions[0].Groups[1].Value : null, hashes.Count == 1 ? hashes[0].Groups[1].Value : null);
+    }
+
+    [GeneratedRegex(@"^\$releaseVersion = '([^'\r\n]+)'\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex StampedVersion();
+
+    [GeneratedRegex(@"^\$zipSha256 = '([0-9a-f]{64})'\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex StampedSha256();
 
     /// <summary>Points InstallRoot\bin\spanreed.cmd at a version, as the installer writes it, if the installer made one.</summary>
     public static void WriteLauncher(string root, SemVersion version)
