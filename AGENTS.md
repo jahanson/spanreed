@@ -21,6 +21,8 @@ dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-resto
 - Warnings fail the build (`TreatWarningsAsErrors`). CI also runs `dotnet format --verify-no-changes`.
 - Both test projects are plain harnesses, not xUnit: `tests/Spanreed.Tests` (C#) and `tests/addon` (Lua 5.1
   with a stubbed WoW API). A failure throws and names the scenario.
+- Tautological tests are prohibited. Derive expected results from the contract or independent fixture data.
+  Choose inputs for which the regression being tested gives a different observable result.
 - The WinUI app builds only for a platform (`-r win-x64 -p:Platform=x64` or ARM64), never AnyCPU.
 
 ## Versions and dependencies

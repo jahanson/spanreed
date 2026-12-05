@@ -91,6 +91,9 @@ jobs:
     if: needs.version.outputs.release == 'true'
     runs-on: windows-2025
     environment: release
+    outputs:
+      app-sha256: ${{ steps.verified.outputs.app-sha256 }}
+      installer-sha256: ${{ steps.verified.outputs.installer-sha256 }}
     permissions:
       contents: read
       id-token: write
@@ -210,6 +213,7 @@ jobs:
           if (Test-Path -LiteralPath $saved) { Move-Item -LiteralPath $saved -Destination NuGet.Config -Force }
 
       - name: Verify the installer's signature, publisher and stamped values
+        id: verified
         shell: pwsh
         env:
           EXPECTED_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
@@ -227,6 +231,8 @@ jobs:
           if (-not $text.Contains("`$zipSha256 = '$hash'") -or -not $text.Contains("`$releaseVersion = '$env:RELEASE_VERSION'")) {
               throw 'The signed installer does not carry this release''s version and zip hash.'
           }
+          "app-sha256=$hash" >> $env:GITHUB_OUTPUT
+          "installer-sha256=$((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           Write-Output "Install-Spanreed.ps1 signed by $publisher for $env:RELEASE_VERSION, zip $hash."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -257,10 +263,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          APP_SHA256: ${{ needs.windows.outputs.app-sha256 }}
+          INSTALLER_SHA256: ${{ needs.windows.outputs.installer-sha256 }}
         shell: bash
         run: |
           assets=("spanreed-$VERSION-win-x64.zip" "Install-Spanreed.ps1")
-          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          # Compare the artifact downloads with the files verified on the signing runner.
+          printf '%s  %s\n' "$APP_SHA256" "${assets[0]}" "$INSTALLER_SHA256" "${assets[1]}" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
           # The draft names a tag that does not exist yet; publishing creates it on the tested commit.
           tag="app-v$VERSION"
@@ -301,8 +310,13 @@ jobs:
           # The zip holds only the Spanreed folder, so it extracts straight into Interface\AddOns.
           (cd addon && zip -r -X "../dist/$zip" Spanreed)
           cd dist
+          # Compare every packaged path and byte with the addon's tracked files at the release commit.
+          verify=$(mktemp -d)
+          mkdir "$verify/source" "$verify/archive"
+          git -C "$GITHUB_WORKSPACE" archive "${GITHUB_SHA}:addon" Spanreed | tar -xf - -C "$verify/source"
+          unzip -q "$zip" -d "$verify/archive"
+          diff -qr "$verify/source" "$verify/archive"
           sha256sum "$zip" > SHA256SUMS.txt
-          sha256sum --check SHA256SUMS.txt
           tag="addon-v$VERSION"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Spanreed addon $VERSION" --notes-file ../notes/addon-release-notes.md --prerelease="$PRERELEASE" \

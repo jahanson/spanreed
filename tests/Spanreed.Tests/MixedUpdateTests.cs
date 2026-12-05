@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
 using Spanreed.Core.Sync;
@@ -12,20 +13,32 @@ internal static class MixedUpdateTests
     {
         const string listing = "https://api.github.com/repos/jahanson/spanreed/releases?per_page=100&page=1";
         var all = JsonNode.Parse(fixtures.Files[listing])!.AsArray();
+        var appVersion = app.Tag["app-v".Length..];
+        var addonVersion = addon.Tag["addon-v".Length..];
+        var appBytes = PayloadFile(app, $"spanreed-{appVersion}-win-x64.zip", "Spanreed.exe");
+        var addonBytes = PayloadFile(addon, $"spanreed-addon-{addonVersion}.zip", "Spanreed/Spanreed.lua");
         foreach (var failure in Enum.GetValues<Failure>())
         {
-            if (failure == Failure.ReadToc && !OperatingSystem.IsWindows()) continue;
+            if (failure == Failure.ReadToc && !OperatingSystem.IsWindows())
+            {
+                Console.WriteLine("SKIP mixed update: the locked TOC case requires Windows file sharing.");
+                continue;
+            }
             using var handler = new ReleaseHandler();
             foreach (var file in fixtures.Files) handler.Files.Add(file.Key, file.Value);
             var addonEntry = all.Single(r => (string?)r!["tag_name"] == addon.Tag)!.DeepClone();
-            if (failure == Failure.Checksum) addonEntry["assets"]![0]!["digest"] = "sha256:" + new string('0', 64);
             var appEntry = all.Single(r => (string?)r!["tag_name"] == app.Tag)!.DeepClone();
-            handler.Files[listing] = Encoding.UTF8.GetBytes(new JsonArray(appEntry, addonEntry).ToJsonString());
+            var pair = new JsonArray(appEntry, addonEntry);
+            var healthyListing = Encoding.UTF8.GetBytes(pair.ToJsonString());
+            if (failure == Failure.Checksum) addonEntry["assets"]![0]!["digest"] = "sha256:" + new string('0', 64);
+            handler.Files[listing] = Encoding.UTF8.GetBytes(pair.ToJsonString());
             using var http = new HttpClient(handler);
+            StalledStream? body = null;
             if (failure == Failure.StalledBody)
             {
                 http.Timeout = TimeSpan.FromSeconds(1);
-                handler.ContentFor = url => url == addon.Payload!.Url.AbsoluteUri ? new StreamContent(new StalledStream()) : null;
+                body = new StalledStream();
+                handler.ContentFor = url => url == addon.Payload!.Url.AbsoluteUri ? new StreamContent(body) : null;
             }
             var temp = Directory.CreateTempSubdirectory("spanreed-mixed-update-");
             try
@@ -39,7 +52,10 @@ internal static class MixedUpdateTests
                 var addonFolder = Path.Combine(first.AddOnsPath, "Spanreed");
                 var blockedFile = Path.Combine(addonFolder, "Spanreed.lua");
                 if (failure == Failure.Copy) Directory.CreateDirectory(blockedFile);
-                var layout = new AppInstallLayout(temp.CreateSubdirectory("programs").FullName, SemVersion.Parse("0.0.1"));
+                var programs = temp.CreateSubdirectory("programs");
+                var previousExe = Path.Combine(programs.CreateSubdirectory("v0.0.1").FullName, "Spanreed.exe");
+                File.WriteAllText(previousExe, "previous executable");
+                var layout = new AppInstallLayout(programs.FullName, SemVersion.Parse("0.0.1"));
                 var launcher = Path.Combine(Directory.CreateDirectory(Path.Combine(layout.Root, "bin")).FullName, "spanreed.cmd");
                 File.WriteAllText(launcher, "old launcher");
 
@@ -47,36 +63,61 @@ internal static class MixedUpdateTests
                 using (var tocLock = failure == Failure.ReadToc
                     ? File.Open(Path.Combine(addonFolder, "Spanreed.toc"), FileMode.Open, FileAccess.Read, FileShare.None) : null)
                     result = await checkUpdates.RunAsync([first, second], layout, layout.Current, _ => AppUpdater.ExpectedPublisher, manual: false);
-                var ready = layout.VersionDirectory(app.Version);
+                var ready = Path.Combine(programs.FullName, "v" + appVersion);
                 check($"mixed update: addon {failure} failure preserves the installed app and restart action",
-                    File.Exists(Path.Combine(ready, "Spanreed.exe")) && result.RestartFolder == ready
-                    && File.ReadAllText(launcher).Contains($@"v{app.Version}\Spanreed.exe", StringComparison.Ordinal));
+                    result.RestartFolder == ready && File.ReadAllBytes(Path.Combine(ready, "Spanreed.exe")).SequenceEqual(appBytes)
+                    && File.ReadAllText(previousExe) == "previous executable" && LauncherTests.StartsVersion(launcher, appVersion));
                 if (failure is Failure.Checksum or Failure.StalledBody)
                 {
                     var message = failure == Failure.Checksum ? "Checksum mismatch" : "timed out";
                     check($"mixed update: {failure} is reported once, cleans up the download and leaves both folders ready to retry",
                         result.Errors is [var error] && error.Contains(message, StringComparison.Ordinal)
-                        && result.UpdatedInstalls.Count == 0 && AddonUpdater.NeedsUpdate(first, addon.Version) && AddonUpdater.NeedsUpdate(second, addon.Version)
+                        && (failure != Failure.StalledBody || body!.WaitedForRemainingBytes)
+                        && result.UpdatedInstalls.Count == 0 && HasOldAddon(first) && HasOldAddon(second)
                         && !Directory.EnumerateFileSystemEntries(Path.Combine(paths.Root, "updates")).Any());
+                    handler.ContentFor = null;
+                    handler.Files[listing] = healthyListing;
+                    var retry = await checkUpdates.RunAsync([first, second], layout, layout.Current, _ => AppUpdater.ExpectedPublisher, manual: true);
+                    check($"mixed update: restoring the {failure} download installs both addons on retry",
+                        retry.Errors.Count == 0 && retry.UpdatedInstalls.Count == 2 && retry.UpdatedInstalls.Contains(first)
+                        && retry.UpdatedInstalls.Contains(second) && HasRelease(first) && HasRelease(second));
                 }
                 else
                 {
                     check("mixed update: the failed folder is identified and the next folder is updated",
                         result.Errors is [var error] && error.Contains(first.FlavorPath, StringComparison.Ordinal)
-                        && result.UpdatedInstalls.SequenceEqual([second]) && AddonFiles.GetStatus(second).Version == addon.Version.ToString());
+                        && result.UpdatedInstalls.SequenceEqual([second]) && HasOldAddon(first) && HasRelease(second));
                     if (failure == Failure.Copy) Directory.Delete(blockedFile);
                     var retry = await checkUpdates.RunAsync([first, second], layout, layout.Current, _ => AppUpdater.ExpectedPublisher, manual: true);
                     check("mixed update: fixing the folder lets a manual check complete the addon and offer the already-installed app",
-                        retry.Errors.Count == 0 && retry.UpdatedInstalls.SequenceEqual([first]) && File.Exists(blockedFile) && retry.RestartFolder == ready);
+                        retry.Errors.Count == 0 && retry.UpdatedInstalls.SequenceEqual([first]) && HasRelease(first) && retry.RestartFolder == ready);
                 }
             }
             finally { temp.Delete(recursive: true); }
+        }
+
+        byte[] PayloadFile(ReleaseInfo release, string assetName, string path)
+        {
+            var url = release.Assets.Single(asset => asset.Name == assetName).Url.AbsoluteUri;
+            using var archive = new ZipArchive(new MemoryStream(fixtures.Files[url]));
+            using var input = archive.GetEntry(path)!.Open();
+            using var content = new MemoryStream();
+            input.CopyTo(content);
+            return content.ToArray();
+        }
+
+        bool HasRelease(WowInstall install)
+        {
+            var folder = Path.Combine(install.AddOnsPath, "Spanreed");
+            return File.ReadAllLines(Path.Combine(folder, "Spanreed.toc")).Contains("## Version: " + addonVersion)
+                && File.ReadAllBytes(Path.Combine(folder, "Spanreed.lua")).SequenceEqual(addonBytes);
         }
     }
 
     private sealed class StalledStream : MemoryStream
     {
         private bool _sentFirstByte;
+        public bool WaitedForRemainingBytes { get; private set; }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (!_sentFirstByte)
@@ -86,6 +127,7 @@ internal static class MixedUpdateTests
                 return 1;
             }
             // Bound the regression test even if the updater stops forwarding its deadline.
+            WaitedForRemainingBytes = true;
             await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
             throw new IOException("The test stream reached its safety timeout.");
         }
@@ -95,7 +137,16 @@ internal static class MixedUpdateTests
     {
         var install = new WowInstall(Path.Combine(root.FullName, name), "_forever_", "1.60.1.71309");
         var folder = Directory.CreateDirectory(Path.Combine(install.AddOnsPath, "Spanreed"));
-        File.WriteAllText(Path.Combine(folder.FullName, "Spanreed.toc"), "## Version: 0.0.1\n");
+        File.WriteAllText(Path.Combine(folder.FullName, "Spanreed.toc"), "## Version: 0.0.1\nPrevious.lua\n");
+        File.WriteAllText(Path.Combine(folder.FullName, "Previous.lua"), "old contents");
         return install;
+    }
+
+    private static bool HasOldAddon(WowInstall install)
+    {
+        var folder = Path.Combine(install.AddOnsPath, "Spanreed");
+        return File.ReadAllText(Path.Combine(folder, "Spanreed.toc")) == "## Version: 0.0.1\nPrevious.lua\n"
+            && File.ReadAllText(Path.Combine(folder, "Previous.lua")) == "old contents"
+            && !File.Exists(Path.Combine(folder, "Spanreed.lua")) && !Directory.Exists(Path.Combine(install.AddOnsPath, "Spanreed_Link"));
     }
 }

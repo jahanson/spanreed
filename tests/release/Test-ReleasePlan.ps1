@@ -6,11 +6,12 @@ $repo = [IO.Directory]::CreateTempSubdirectory('spanreed-release-')
 $tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
 if ($repo.Parent.FullName -ne $tempRoot) { throw "Unexpected temporary repository path: $repo" }
 
-function Assert-Plan([string]$Case, [string]$Before, [switch]$App, [switch]$Addon) {
+function Assert-Plan([string]$Case, [string]$Before, [string]$AppVersion, [string]$AddonVersion) {
     $eventName = if ($Before) { 'push' } else { 'workflow_dispatch' }
     $plan = & $selector -EventName $eventName -Before $Before
-    if ($plan.App.Publish -ne $App -or $plan.Addon.Publish -ne $Addon) {
-        throw "${Case}: expected app=$App, addon=$Addon; got app=$($plan.App.Publish), addon=$($plan.Addon.Publish)."
+    if ($plan.App.Publish -ne [bool]$AppVersion -or ($AppVersion -and $plan.App.Version -cne $AppVersion) -or
+        $plan.Addon.Publish -ne [bool]$AddonVersion -or ($AddonVersion -and $plan.Addon.Version -cne $AddonVersion)) {
+        throw "${Case}: expected selected versions app='$AppVersion', addon='$AddonVersion'; got $($plan | ConvertTo-Json -Depth 2 -Compress)."
     }
     Write-Output "PASS $Case"
 }
@@ -33,8 +34,8 @@ try {
     git add .
     git commit -qm 'Add a product'
     $bothPresent = git rev-parse HEAD
-    Assert-Plan -Case 'new version source' -Before $start -Addon
-    Assert-Plan -Case 'new main branch' -Before ('0' * 40) -App -Addon
+    Assert-Plan -Case 'new version source' -Before $start -AddonVersion '0.1.0'
+    Assert-Plan -Case 'new main branch' -Before ('0' * 40) -AppVersion '0.1.0' -AddonVersion '0.1.0'
 
     Set-Content $app '<Project><PropertyGroup><Version>0.2.0</Version></PropertyGroup></Project>'
     git commit -qam 'Bump app'
@@ -42,17 +43,25 @@ try {
     Add-Content $addon '## Notes: Metadata update'
     git commit -qam 'Update addon metadata'
     $metadata = git rev-parse HEAD
-    Assert-Plan -Case 'app bump in an earlier commit of the push' -Before $bothPresent -App
+    Assert-Plan -Case 'app bump in an earlier commit of the push' -Before $bothPresent -AppVersion '0.2.0'
     Assert-Plan -Case 'TOC edits without a version bump' -Before $appBump
     Set-Content $addon '## Version: 0.3.0'
     git commit -qam 'Bump addon'
-    Assert-Plan -Case 'addon push leaves an unrelated untagged app pending' -Before $metadata -Addon
-    Assert-Plan -Case 'both versions changed across the push' -Before $bothPresent -App -Addon
-    Assert-Plan -Case 'manual dispatch retries untagged versions' -App -Addon
+    Assert-Plan -Case 'addon push leaves an unrelated untagged app pending' -Before $metadata -AddonVersion '0.3.0'
+    Assert-Plan -Case 'both versions changed across the push' -Before $bothPresent -AppVersion '0.2.0' -AddonVersion '0.3.0'
+    Assert-Plan -Case 'manual dispatch retries untagged versions' -AppVersion '0.2.0' -AddonVersion '0.3.0'
     git tag app-v0.2.0
-    Assert-Plan -Case 'split tag skips only its product' -Before $bothPresent -Addon
+    Assert-Plan -Case 'split tag skips only its product' -Before $bothPresent -AddonVersion '0.3.0'
     git tag v0.3.0
     Assert-Plan -Case 'legacy tag also prevents publication'
+
+    Set-Content $app '<Project><PropertyGroup><Version>0.4.0</Version></PropertyGroup></Project>'
+    Set-Content $addon '## Version: 0.4.0'
+    git commit -qam 'Both products reach the same release version'
+    git tag app-v0.4.0
+    Assert-Plan -Case 'app tag leaves the same addon version eligible' -AddonVersion '0.4.0'
+    git tag addon-v0.4.0
+    Assert-Plan -Case 'an addon tag prevents a duplicate addon release'
 }
 finally {
     Pop-Location

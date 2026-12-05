@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO.Compression;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -13,7 +15,7 @@ internal static class AppInstallTests
         try
         {
             var layout = new AppInstallLayout(root.FullName, SemVersion.Parse("0.0.1"));
-            var next = layout.VersionDirectory(app.Version);
+            var next = Path.Combine(root.FullName, "v" + app.Version);
             var launcher = Path.Combine(root.CreateSubdirectory("bin").FullName, "spanreed.cmd");
             File.WriteAllText(launcher, "old launcher");
             check("handoff: an unavailable parent does not prevent startup",
@@ -27,38 +29,61 @@ internal static class AppInstallTests
             var fast = new ReleaseFeed(secondHttp);
             var (first, second) = await FinishInReverseOrder(slow, app, fast, app, layout);
             check("app update: two publishers of the same checked package return the same ready folder",
-                first == next && second == next && layout.NewerForHandoff() == next && !root.EnumerateDirectories(".update-*").Any());
+                first == next && second == next && EntryVersion(next) == app.Version.ToString() && layout.NewerForHandoff() == next
+                && !root.EnumerateDirectories(".update-*").Any());
+            var restarted = new AppInstallLayout(root.FullName, app.Version);
+            check("handoff: the current complete version is ready and does not hand off to itself",
+                restarted.IsCurrentReady() && restarted.NewerForHandoff() is null);
 
             var sharedRoot = root.CreateSubdirectory("two-versions");
             var shared = new AppInstallLayout(sharedRoot.FullName, layout.Current);
             var sharedLauncher = Path.Combine(sharedRoot.CreateSubdirectory("bin").FullName, "spanreed.cmd");
             File.WriteAllText(sharedLauncher, "old launcher");
-            var (older, newer) = app.Version < alternate.Version ? (app, alternate) : (alternate, app);
+            // The runtime fixture is a stable release. Compare its numeric components independently
+            // of the updater's comparer; a project prerelease of the same version is older.
+            var runtimeVersion = Version.Parse(app.Tag["app-v".Length..]);
+            var projectParts = SpanreedVersion.Value.Split('-', 2);
+            var projectVersion = Version.Parse(projectParts[0]);
+            if (runtimeVersion == projectVersion && projectParts.Length == 1)
+                throw new InvalidOperationException("The publication race requires two differently versioned assemblies.");
+            var (older, newer) = runtimeVersion < projectVersion ? (app, alternate) : (alternate, app);
             var (slowResult, fastResult) = await FinishInReverseOrder(slow, older, fast, newer, shared);
             check("app update: the slower older release keeps its own install path and the shared launcher starts the newer one",
-                older.Version < newer.Version && slowResult == shared.VersionDirectory(older.Version) && fastResult == shared.VersionDirectory(newer.Version)
-                && shared.NewerForHandoff() == fastResult && File.ReadAllText(sharedLauncher).Contains($@"v{newer.Version}\Spanreed.exe", StringComparison.Ordinal));
+                slowResult == Path.Combine(sharedRoot.FullName, "v" + older.Version) && EntryVersion(slowResult) == older.Version.ToString()
+                && fastResult == Path.Combine(sharedRoot.FullName, "v" + newer.Version) && EntryVersion(fastResult) == newer.Version.ToString()
+                && shared.NewerForHandoff() == fastResult && LauncherTests.StartsVersion(sharedLauncher, newer.Version.ToString()));
 
             var dll = Path.Combine(next, "Spanreed.dll");
             File.Delete(dll);
             check("handoff: a surviving apphost without its entry assembly is skipped",
-                !new AppInstallLayout(root.FullName, app.Version).IsCurrentReady() && layout.NewestInstalled() is null && layout.NewerForHandoff() is null);
+                !restarted.IsCurrentReady() && layout.NewestInstalled() is null && layout.NewerForHandoff() is null);
             var extra = Path.Combine(next, "retained.txt");
             File.WriteAllText(extra, "keep");
             var repaired = await AppUpdater.InstallAsync(fast, app, layout, _ => AppUpdater.ExpectedPublisher);
+            using var archive = new ZipArchive(new MemoryStream(fixtures.Files[app.Payload!.Url.ToString()]));
+            using var expectedEntry = archive.GetEntry("Spanreed.dll")!.Open();
             check("app update: a verified retry restores missing files in place",
-                repaired == next && File.Exists(dll) && layout.NewerForHandoff() == next && File.ReadAllText(extra) == "keep");
+                repaired == next && File.Exists(dll) && SHA256.HashData(expectedEntry).SequenceEqual(SHA256.HashData(File.ReadAllBytes(dll)))
+                && layout.NewerForHandoff() == next && File.ReadAllText(extra) == "keep");
             File.Delete(Path.Combine(next, "Microsoft.ui.xaml.dll"));
             check("handoff: a version missing its WinUI runtime is skipped", layout.NewerForHandoff() is null);
-            File.WriteAllText(Path.Combine(next, "Spanreed.Core.dll"), "different file");
+            var core = Path.Combine(next, "Spanreed.Core.dll");
+            var conflict = File.ReadAllBytes(core);
+            conflict[0] ^= 1;
+            File.WriteAllBytes(core, conflict);
             string? error = null;
             try { await AppUpdater.InstallAsync(fast, app, layout, _ => AppUpdater.ExpectedPublisher); }
             catch (IOException ex) { error = ex.Message; }
             check("app update: a conflicting file is preserved and the damaged version stays ineligible",
-                error?.Contains("differs from the verified release", StringComparison.Ordinal) == true
-                && layout.NewerForHandoff() is null && File.ReadAllText(Path.Combine(next, "Spanreed.Core.dll")) == "different file");
+                error?.Contains(core, StringComparison.Ordinal) == true && layout.NewerForHandoff() is null && File.ReadAllBytes(core).SequenceEqual(conflict));
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    private static string? EntryVersion(string folder)
+    {
+        var dll = Path.Combine(folder, "Spanreed.dll");
+        return File.Exists(dll) ? FileVersionInfo.GetVersionInfo(dll).ProductVersion?.Split('+')[0] : null;
     }
 
     [SupportedOSPlatform("windows")]
@@ -76,7 +101,7 @@ internal static class AppInstallTests
             restricted.SetAccessControl(changed);
             var layout = AppInstallLayout.Detect(running.FullName)!;
             bool listingDenied = false;
-            try { layout.NewestInstalled(); }
+            try { Directory.GetDirectories(restricted.FullName); }
             catch (UnauthorizedAccessException) { listingDenied = true; }
             check("handoff: denying directory listing alone still allows this installed version to start", listingDenied && layout.NewerForHandoff() is null);
         }
@@ -122,7 +147,7 @@ internal static class AppInstallTests
             return new ReleaseAsset(name, url, bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)));
         }
         return new ReleaseInfo($"app-v{version}", ReleaseProduct.App, version, page,
-            [Asset(ReleaseInfo.PayloadName(ReleaseProduct.App, version), zip), Asset(AppUpdater.InstallerName, installer)]);
+            [Asset($"spanreed-{version}-win-x64.zip", zip), Asset("Install-Spanreed.ps1", installer)]);
     }
 
     private static HttpClient FixtureClient(ReleaseHandler fixtures)
