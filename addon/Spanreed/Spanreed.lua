@@ -253,6 +253,10 @@ local function noteNpc(unit, service, near)
     n.services = n.services or {}
     n.services[service] = true
   end
+  if unit == "target" and InCombatLockdown and not InCombatLockdown() then
+    local distance = api("CheckInteractDistance")
+    near = distance and plain(distance(unit, 3))
+  end
   if near then
     local where = cell()
     if where then
@@ -292,35 +296,39 @@ local function snapshotVendor(visit)
   -- "available" is what is left right now (-1 for unlimited); "limit" keeps the most ever seen, so
   -- buying the last copy of a limited recipe doesn't erase how many the vendor stocks.
   local previous = catalog().vendor[id]
-  local before = previous and previous.items or {}
-  local items = {}
+  -- The current list can be filtered, and uncached rows may have no link or item info yet.
+  local items = previous and previous.items or {}
+  local observedAt = time()
+  for _, item in pairs(items) do
+    item.t = item.t or previous.t -- older snapshots only dated the enclosing record
+  end
   for i = 1, count() do
     local itemId = itemIdOf(link(i))
     local price, stack, available, extendedCost = merchantRow(i)
     if itemId and price then
       local limit = available
-      local old = before[itemId]
+      local old = items[itemId]
       if type(available) == "number" and available >= 0 and old and type(old.limit) == "number" and old.limit > available then
         limit = old.limit
       end
-      items[itemId] = { price = price, stack = stack, limit = limit, available = available, extended = extendedCost or nil }
+      items[itemId] = { t = observedAt, price = price, stack = stack, limit = limit, available = available,
+        extended = extendedCost or nil }
     end
   end
   local canRepair = api("CanMerchantRepair")
   if canRepair and canRepair() then catalog().npc[id].services.repair = true end
-  catalog().vendor[id] = { t = time(), items = items }
+  catalog().vendor[id] = { t = observedAt, items = items }
 end
 
 local function nonEmpty(value)
   return type(value) == "string" and value ~= "" and value or nil
 end
 
--- WoW Forever runs the mainline trainer UI. GetTrainerServiceInfo returns the name, this character's
--- status ("available", "unavailable" or "used", left out because it isn't a fact about the trainer), the
--- icon, the required level, the sub text ("Rank 4") and a category. There are no header rows: categories
--- group the list instead. GetTrainerServiceStepIndex names the row that teaches a profession's next rank.
-local function snapshotTrainer()
-  local id = noteNpc("npc", "trainer", true)
+local function serviceKey(name, rank)
+  return name .. "\031" .. (rank or "")
+end
+
+local function snapshotTrainer(id)
   local count = api("GetNumTrainerServices")
   local info = api("GetTrainerServiceInfo")
   if not id or not count or not info then return end
@@ -330,122 +338,222 @@ local function snapshotTrainer()
   local itemLink = api("GetTrainerServiceItemLink")
   local stepIndex = api("GetTrainerServiceStepIndex")
   local step = stepIndex and stepIndex()
-  local services = {}
+  local previous = catalog().trainer[id]
+  local services = previous and previous.services or {}
+  local observedAt = time()
+  local byKey = {}
+  for _, service in ipairs(services) do
+    service.t = service.t or previous.t
+    byKey[serviceKey(service.name, service.rank)] = service
+    -- Mainline highlights only the current viewer's next profession rank.
+    if stepIndex then service.step = nil end
+  end
+  local header
   for i = 1, count() do
-    local name, _, _, reqLevel, subText, category = info(i)
-    if name then
-      local s = { name = name, rank = nonEmpty(subText), category = nonEmpty(category), step = (i == step) or nil }
-      if cost then s.cost = cost(i) end
+    -- Mainline returns name, status, icon, level, rank, category. Classic Era returns
+    -- name, rank, status, expanded and interleaves headers with the services.
+    local name, second, third, reqLevel, rank, category = info(i)
+    if third == "header" then
+      header = name
+    elseif name then
+      local isClassic = third == "available" or third == "unavailable" or third == "used"
+      if isClassic then
+        rank, category, reqLevel = second, header, nil
+      end
+      rank = nonEmpty(rank)
+      local key = serviceKey(name, rank)
+      local s = byKey[key]
+      if not s then
+        s = { name = name, rank = rank }
+        byKey[key] = s
+        services[#services + 1] = s
+      end
+      s.t = observedAt
+      s.category = nonEmpty(category) or s.category
+      s.step = (i == step) or nil
+      if cost then s.cost = cost(i) or s.cost end
       if type(reqLevel) == "number" then
         s.level = reqLevel
       elseif levelReq then
-        s.level = levelReq(i)
+        s.level = levelReq(i) or s.level
       end
       if skillReq then
         local skill, skillRank = skillReq(i)
         if skill then s.skill, s.skillRank = skill, skillRank end
       end
-      if itemLink then s.item = itemIdOf(itemLink(i)) end
-      services[#services + 1] = s
+      if itemLink then s.item = itemIdOf(itemLink(i)) or s.item end
     end
   end
-  -- The trainer window only lists what its filters show (by default, what your class can learn).
-  catalog().trainer[id] = { t = time(), services = services, viewer = me }
+  -- Keep prior observations when the current viewer or their filters hide a service.
+  catalog().trainer[id] = { t = observedAt, services = services, viewer = me }
 end
 
--- Loot is filed under how its window was opened. Kill loot has no spell; these spells open loot of their own,
--- from the same corpse (skinning, pick pocketing) or from a node or chest. The names are the enUS spell
--- names; on another client language every window counts as plain loot. Keying by name, not spell id, keeps
--- every rank of a profession under one source.
+-- One base spell per action supplies the local name shared by its ranks. The values are the
+-- existing catalog keys, so observations from different ranks and client languages merge.
 local LOOT_SPELLS = {
-  ["Skinning"] = true, ["Herb Gathering"] = true, ["Mining"] = true, ["Pick Pocket"] = true,
-  ["Fishing"] = true, ["Opening"] = true,
+  [8613] = "Skinning", [2366] = "Herb Gathering", [2575] = "Mining",
+  [921] = "Pick Pocket", [7620] = "Fishing", [3365] = "Opening",
 }
+local localizedActions, unresolvedSpells = {}, {}
+for id, action in pairs(LOOT_SPELLS) do unresolvedSpells[id] = action end
 local LOOT_SPELL_WINDOW = 2
 local lastCast
-local lootCounted = {}  -- "<guid>|<action>" already counted this session
-local lootActionOf = {} -- guid -> the action its last window was opened with (false for none)
+local lootActionOf = {} -- guid -> last counted action, false for ordinary corpse or object loot
+local unfinishedNodes = {} -- ores or herbs still in an observed gathering window
+local openNodes = {}
 
 local function spellName(spellId)
   local legacy = api("GetSpellInfo")
-  if legacy then return (legacy(spellId)) end
+  if legacy then return plain((legacy(spellId))) end
   local modern = api("C_Spell.GetSpellInfo")
   local data = modern and modern(spellId)
-  return type(data) == "table" and data.name or nil
+  return type(data) == "table" and plain(data.name) or nil
 end
 
-local function freshAction()
-  local now = GetTime and GetTime()
-  if lastCast and now and now - lastCast.at <= LOOT_SPELL_WINDOW then return lastCast.spell end
-  return nil
+local function lootSpellAction(spellId)
+  if LOOT_SPELLS[spellId] then return LOOT_SPELLS[spellId] end
+  local name = spellName(spellId)
+  if not name then return nil end
+  if not localizedActions[name] then
+    for id, action in pairs(unresolvedSpells) do
+      local localized = spellName(id)
+      if localized then
+        localizedActions[localized] = action
+        unresolvedSpells[id] = nil
+      end
+    end
+  end
+  return localizedActions[name]
 end
 
-local function recordLoot()
+local function addLootSource(window, guid, slot, item, quantity)
+  local kind, id = parseGuid(guid)
+  if not kind then return end -- includes secret GUIDs, which cannot be used as table keys
+  local source = window[guid]
+  if not source then
+    source = { kind = kind, id = id, items = {} }
+    window[guid] = source
+  end
+  quantity = tonumber(plain(quantity)) or 1
+  if kind == "object" and slot then
+    source.slots = source.slots or {}
+    source.slots[slot] = { item = item, quantity = quantity }
+  end
+  if item then
+    local amounts = source.items[item] or { drops = 0, total = 0 }
+    source.items[item] = amounts
+    amounts.drops = amounts.drops + 1
+    amounts.total = amounts.total + quantity
+  end
+end
+
+local function newGatherYield(guid, source)
+  local previous = unfinishedNodes[guid]
+  if not previous then return true end
+  -- A cast can reopen an incompletely looted vein. Another miner may also have taken the
+  -- remainder since we closed it; a newly visible item or larger quantity proves a new roll.
+  for id, amounts in pairs(source.items) do
+    if not previous.items[id] or amounts.total > previous.items[id].total then return true end
+  end
+  return false
+end
+
+local function gatheredSlot(slot)
+  for guid, node in pairs(openNodes) do
+    local taken = node.slots[slot]
+    if taken then
+      node.slots[slot] = nil
+      if taken.item then node.items[taken.item].total = node.items[taken.item].total - taken.quantity end
+      if not next(node.slots) then
+        unfinishedNodes[guid] = nil
+        openNodes[guid] = nil
+      end
+    end
+  end
+end
+
+local function stillAlive(guid, unit)
+  return UnitGUID and plain(UnitGUID(unit)) == guid and UnitIsDead and plain(UnitIsDead(unit)) == false
+end
+
+-- Without slot sources (including a completely empty window), prefer the interact target. An
+-- inventory bag, a bobber or a gathering node can all be opened with an unrelated corpse selected.
+local function fallbackLootGuid(action, fishing)
+  if not UnitGUID then return nil end
+  local guid = UnitGUID("softinteract")
+  if secret(guid) then return nil end
+  local unit = guid and "softinteract" or "target"
+  guid = guid or plain(UnitGUID(unit))
+  local kind = parseGuid(guid)
+  if kind == "object" then
+    if fishing or action == "Mining" or action == "Herb Gathering" or action == "Opening" then return guid end
+  elseif kind == "npc" and not fishing and UnitIsDead and npcIdOf(unit) then
+    local dead = plain(UnitIsDead(unit))
+    if action == "Pick Pocket" and dead == false then return guid end
+    if dead and (not action or action == "Skinning") then return guid end
+  end
+end
+
+local function recordLoot(isFromItem)
+  openNodes = {}
+  local cast = lastCast
+  lastCast = nil
   local count = api("GetNumLootItems")
-  if not count or not current then return end
+  if not current or isFromItem or not count then return end
+  local fishing = IsFishingLoot and plain(IsFishingLoot())
+  local fresh
+  if cast and (GetTime() - cast.at <= LOOT_SPELL_WINDOW or (fishing and cast.action == "Fishing")) then
+    fresh = cast.action
+    if fresh == "Fishing" and fishing == false then fresh = nil end
+  end
+  local slots = count()
   local slotLink = api("GetLootSlotLink")
   local slotInfo = api("GetLootSlotInfo")
   local sources = api("GetLootSourceInfo")
   local fallback
-  if not sources then
-    -- Without per-slot sources, only a dead target is a safe guess.
-    local dead = api("UnitIsDead")
-    if dead and plain(dead("target")) then fallback = plain(UnitGUID("target")) end
-  end
-  -- Every slot, coins included, names its sources, so a window with no items still counts as opened.
-  local slots, order, known = {}, {}, {}
-  for slot = 1, count() do
-    local list = {}
+  if slots == 0 or not sources then fallback = fallbackLootGuid(fresh, fishing) end
+  local window = {}
+  if slots == 0 and fallback then addLootSource(window, fallback) end
+  for slot = 1, slots do
+    local item = slotLink and itemIdOf(slotLink(slot))
     if sources then
       local raw = { sources(slot) }
-      for i = 1, #raw, 2 do list[#list + 1] = { guid = raw[i], quantity = tonumber(plain(raw[i + 1])) or 1 } end
-    elseif fallback then
-      local quantity = slotInfo and tonumber(plain((select(3, slotInfo(slot))))) or 1
-      list[1] = { guid = fallback, quantity = quantity }
-    end
-    slots[#slots + 1] = { item = slotLink and itemIdOf(slotLink(slot)) or nil, sources = list }
-    for _, source in ipairs(list) do
-      if parseGuid(source.guid) and not known[source.guid] then
-        known[source.guid] = true
-        order[#order + 1] = source.guid
+      for i = 1, #raw, 2 do
+        addLootSource(window, raw[i], slot, item, raw[i + 1])
       end
+    elseif fallback then
+      addLootSource(window, fallback, slot, item, slotInfo and select(3, slotInfo(slot)))
     end
   end
 
+  if not next(window) then return end
   local loot = catalog().loot
-  local fresh = freshAction()
-  local counting = {}
-  for _, guid in ipairs(order) do
-    -- A fresh loot spell decides the action; a window reopened without one keeps the action it had.
-    local action = fresh
-    if action == nil and lootActionOf[guid] then action = lootActionOf[guid] end
-    lootActionOf[guid] = action or false
-    -- A window opened again is not counted twice; skinning a looted corpse is a new action and counts.
-    local once = guid .. "|" .. tostring(action or "")
-    if not lootCounted[once] then
-      lootCounted[once] = true
-      local kind, id = parseGuid(guid)
-      local key = kind .. ":" .. id .. (action and ("|" .. action) or "")
+  for guid, source in pairs(window) do
+    local previous = lootActionOf[guid]
+    local action = fishing and "Fishing" or fresh or previous or false
+    if not fresh and action == "Pick Pocket" and not stillAlive(guid, "target") and not stillAlive(guid, "mouseover") then
+      action = false -- opening this mob's corpse after picking its pocket
+    end
+    local newTap = source.kind == "object" and fresh == "Fishing"
+    if source.kind == "object" and (action == "Mining" or action == "Herb Gathering") and source.slots then
+      newTap = fresh == action and newGatherYield(guid, source)
+      unfinishedNodes[guid] = source
+      openNodes[guid] = source
+    end
+    if action ~= previous or newTap then
+      lootActionOf[guid] = action
+      local key = source.kind .. ":" .. source.id .. (action and ("|" .. action) or "")
       local entry = loot[key] or { opens = 0, items = {} }
       loot[key] = entry
       entry.opens = entry.opens + 1
-      counting[guid] = entry
-    end
-  end
-  for _, slot in ipairs(slots) do
-    if slot.item then
-      for _, source in ipairs(slot.sources) do
-        local entry = counting[source.guid]
-        if entry then
-          local item = entry.items[slot.item] or { drops = 0, total = 0 }
-          entry.items[slot.item] = item
-          item.drops = item.drops + 1
-          item.total = item.total + source.quantity
-        end
+      for id, amounts in pairs(source.items) do
+        local item = entry.items[id] or { drops = 0, total = 0 }
+        entry.items[id] = item
+        item.drops = item.drops + amounts.drops
+        item.total = item.total + amounts.total
       end
     end
   end
-  lastCast = nil
 end
 
 local frame = CreateFrame("Frame")
@@ -513,22 +621,31 @@ function handlers.CHAT_MSG_LOOT(text, playerName)
 end
 
 function handlers.PLAYER_TARGET_CHANGED()
-  local close = api("CheckInteractDistance")
-  noteNpc("target", nil, close and close("target", 3) or false)
+  noteNpc("target")
 end
 
 function handlers.MERCHANT_SHOW() snapshotVendor(true) end
 function handlers.MERCHANT_UPDATE() snapshotVendor(false) end
-function handlers.TRAINER_SHOW() snapshotTrainer() end
+local currentTrainer
+function handlers.TRAINER_SHOW()
+  currentTrainer = noteNpc("npc", "trainer", true)
+  snapshotTrainer(currentTrainer)
+end
+function handlers.TRAINER_UPDATE() snapshotTrainer(currentTrainer) end
+function handlers.TRAINER_SERVICE_INFO_NAME_UPDATE() snapshotTrainer(currentTrainer) end
+function handlers.TRAINER_CLOSED() currentTrainer = nil end
 function handlers.GOSSIP_SHOW() noteNpc("npc", "gossip", true) end
 function handlers.TAXIMAP_OPENED() noteNpc("npc", "flight", true) end
 function handlers.BANKFRAME_OPENED() noteNpc("npc", "banker", true) end
 function handlers.AUCTION_HOUSE_SHOW() noteNpc("npc", "auctioneer", true) end
-function handlers.LOOT_OPENED() recordLoot() end
+function handlers.LOOT_OPENED(_, isFromItem) recordLoot(isFromItem) end
+function handlers.LOOT_SLOT_CLEARED(slot) gatheredSlot(slot) end
+function handlers.LOOT_CLOSED() openNodes = {} end
 function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellId)
-  if unit ~= "player" or type(spellId) ~= "number" or not GetTime then return end
-  local name = spellName(spellId)
-  if name and LOOT_SPELLS[name] then lastCast = { spell = name, at = GetTime() } end
+  spellId = plain(spellId)
+  if plain(unit) ~= "player" or type(spellId) ~= "number" or not GetTime then return end
+  local action = lootSpellAction(spellId)
+  if action then lastCast = { action = action, at = GetTime() } end
 end
 
 function handlers.PLAYER_DEAD()

@@ -10,23 +10,24 @@ so each section must state what was actually verified.
 
 - API probe. The addon records which of 57 game APIs the client has, once per game build and on
   `/spanreed probe`, which also prints the result. The feed shows it as "Game API check".
-- World catalog, first lane. The addon keeps `SpanreedDB.catalog`, merged by id within each session:
-  - NPCs: name, level range, classification, type, reaction, services, and sightings per 0.5% map cell
-    (counted only within talking range).
-  - Vendors: each item's price, stack, current stock and stock limit (the most copies ever seen, so buying
-    the last one doesn't erase it).
-  - Trainers: each service's cost, required level, rank, category, skill requirement and taught item, read
-    the way WoW Forever's mainline trainer UI reads them, with the profession's next rank marked.
-  - Loot by source: per NPC or object, split by how it was opened: a kill, or one of the loot spells
-    (Skinning, Herb Gathering, Mining, Pick Pocket, Fishing, Opening). Every opening counts, coins-only
-    windows included, and a reopened window keeps the action it was opened with.
+- The addon records world catalog observations by ID within each session in `SpanreedDB.catalog`.
+  - NPCs keep their name, level range, classification, type, reaction and services. Nearby sightings use
+    0.5% map cells. During combat, changing targets records available NPC details and skips the range check.
+  - Vendor inventories retain previously observed items across partial refreshes. Each item records price,
+    stack size, current stock and the most copies observed.
+  - Trainers accumulate services across filters, visits and delayed updates. The addon reads Forever and
+    Classic Era trainer rows, recording rank, category, cost, level, skill requirements, taught items and
+    the profession's next rank when available.
+  - Loot is counted per NPC or object and opening action across client languages. Pickpocketing and killing
+    the same NPC count separately, as do successive mining yields. Identifiable empty corpses count toward
+    drop rates, and fishing uses the loot window's fishing flag.
   Players and player-controlled units are never recorded, and neither are the secret values the game
   returns when unit identity is restricted. Vendor rows come from `C_MerchantFrame.GetItemInfo`, as in
   Forever's UI.
 - Catalog sync. Each session writes its own catalog generation. The desktop client merges every saved
-  generation once into `%LOCALAPPDATA%\Spanreed\catalog.json` (counts add up, level ranges widen, the
-  newest vendor and trainer lists win) and acknowledges it through `Spanreed_Link`, so the addon drops
-  what was merged. The status line shows how many sessions were merged.
+  generation once into `%LOCALAPPDATA%\Spanreed\catalog.json`. Counts add up, level ranges widen, and
+  vendor items and trainer services accumulate across visits. The client acknowledges each merged
+  generation through `Spanreed_Link`. The status line shows how many sessions were merged.
 
 ## [0.1.2] - 2026-12-05
 

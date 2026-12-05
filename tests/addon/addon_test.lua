@@ -27,7 +27,12 @@ function UnitCreatureType(unit) return units[unit] and units[unit].ctype or "Hum
 function UnitReaction(unit) return units[unit] and units[unit].reaction or 4 end
 function UnitPlayerControlled(unit) return units[unit] and units[unit].controlled or false end
 function UnitIsDead(unit) return units[unit] and units[unit].dead or false end
-function CheckInteractDistance() return true end
+local inCombat = false
+function InCombatLockdown() return inCombat end
+function CheckInteractDistance()
+  assert(not inCombat, "range checks are protected during combat")
+  return true
+end
 local gameTime = 100
 function GetTime() return gameTime end
 -- WoW Forever runs the mainline UI: spells, merchant rows and trainer rows have the mainline shapes, and
@@ -82,7 +87,11 @@ local lootSlots = {}
 function GetNumLootItems() return #lootSlots end
 function GetLootSlotLink(slot) return lootSlots[slot].link end
 function GetLootSlotInfo(slot) return 0, "", lootSlots[slot].count end
-function GetLootSourceInfo(slot) return lootSlots[slot].guid, lootSlots[slot].count end
+function GetLootSourceInfo(slot)
+  local row = lootSlots[slot]
+  if row.sources then return unpack(row.sources) end
+  return row.guid, row.count
+end
 C_QuestLog = { GetTitleForQuestID = function(id) return id == 783 and "A Threat Within" or nil end }
 function Ambiguate(name) return (name:gsub("%-.*$", "")) end
 function ReloadUI() end
@@ -95,7 +104,9 @@ local function load()
   chunk("Spanreed", {})
   return frames[1]
 end
-local function fire(f, event, ...) f.onEvent(f, event, ...) end
+local function fire(f, event, ...)
+  if f.events[event] then f.onEvent(f, event, ...) end
+end
 
 local failures = 0
 local function check(name, ok) if ok then print = print else failures = failures + 1 end io.write((ok and "PASS " or "FAIL ") .. name .. "\n") end
@@ -221,6 +232,78 @@ if outPath then
   local fh = assert(io.open(outPath, "w")); fh:write(table.concat(out)); fh:close()
 end
 
+inCombat = true
+units.target = { guid = "Player-4372-0BEEF000", name = "Party member" }
+fire(f, "PLAYER_TARGET_CHANGED")
+units.target = { guid = "Creature-0-4372-0-11-300-0000000001", name = "Combat target", level = 3 }
+fire(f, "PLAYER_TARGET_CHANGED")
+check("combat targeting keeps NPC metadata without a location", cat.npc[300] and cat.npc[300].minLevel == 3 and not cat.npc[300].seen)
+inCombat = false
+fire(f, "PLAYER_TARGET_CHANGED")
+check("target range checks resume after combat", cat.npc[300].seen and cat.npc[300].seen["37:83:130"] == 1)
+
+-- A filtered or uncached merchant refresh must not erase a previously observed limited item.
+units.npc = { guid = "Creature-0-4372-0-11-1250-00003C4D5E", name = "Drake Lindgren" }
+local merchantInfo = C_MerchantFrame.GetItemInfo
+local previousVendorTime = cat.vendor[1250].t
+cat.vendor[1250].items[6270].t = nil -- an older v1 snapshot only timestamped the vendor
+C_MerchantFrame.GetItemInfo = function(i) if i ~= 2 then return merchantInfo(i) end end
+merchant[1][3] = 8
+fire(f, "MERCHANT_UPDATE")
+local refreshedItems = cat.vendor[1250].items
+check("vendor: partial refresh updates visible prices and retains the missing stock record",
+  refreshedItems[2320].price == 8 and refreshedItems[6270] and refreshedItems[6270].limit == 1
+  and refreshedItems[2320].t == cat.vendor[1250].t and refreshedItems[2320].t > previousVendorTime
+  and refreshedItems[6270].t == previousVendorTime)
+C_MerchantFrame.GetItemInfo = merchantInfo
+
+-- The service name can arrive after the window opens. Later filters can hide older ranks.
+units.npc = { guid = "Creature-0-4372-0-11-1103-00005E6F70", name = "Eldrin" }
+local newRank = { status = "available", level = 20, sub = "Rank 3", category = "Frost", cost = 200 }
+local oldRank = trainer[3]
+local previousTrainerTime = cat.trainer[1103].t
+cat.trainer[1103].services[2].t = nil -- also accept older undated trainer rows
+trainer = { newRank }
+GetTrainerServiceStepIndex = function() return nil end
+fire(f, "TRAINER_SHOW")
+newRank.name = "Frost Armor"
+fire(f, "TRAINER_SERVICE_INFO_NAME_UPDATE")
+oldRank.cost = 90
+trainer = { oldRank }
+fire(f, "TRAINER_UPDATE")
+service = cat.trainer[1103].services
+check("trainer: late names and filtered refreshes merge distinct ranks and update existing rows",
+  #service == 4 and service[2].item == 4343 and service[3].rank == "Rank 2" and service[3].cost == 90
+  and service[4].rank == "Rank 3" and service[4].level == 20 and service[1].step == nil
+  and service[2].t == previousTrainerTime and service[3].t == cat.trainer[1103].t
+  and service[4].t > previousTrainerTime and service[4].t < service[3].t)
+check("trainer: update events do not count extra visits", cat.npc[1103].seen["37:83:130"] == 2)
+fire(f, "TRAINER_CLOSED")
+oldRank.cost = 0
+fire(f, "TRAINER_UPDATE")
+check("trainer: ignored updates after close leave previous observations intact", service[3].cost == 90)
+
+-- Classic Era interleaves headers and reports the rank before the status. Header expansion is not a level.
+units.npc = { guid = "Creature-0-4372-0-11-1104-00005E6F71", name = "Classic trainer" }
+trainer = {
+  { name = "Tailoring", status = "header" },
+  { name = "Brown Linen Pants", status = "used", level = 5, cost = 50 },
+  { name = "Tailoring", sub = "Journeyman", status = "available", level = 10, cost = 100 },
+}
+GetTrainerServiceInfo = function(i)
+  local row = trainer[i]
+  return row.name, row.sub, row.status, row.status == "header"
+end
+GetTrainerServiceLevelReq = function(i) return trainer[i].level end
+GetTrainerServiceStepIndex = function() return 3 end
+fire(f, "TRAINER_SHOW")
+service = cat.trainer[1104].services
+check("trainer: Classic headers are skipped and the profession step uses the original row index",
+  #service == 2 and service[1].name == "Brown Linen Pants" and service[1].step == nil
+  and service[2].name == "Tailoring" and service[2].rank == "Journeyman" and service[2].level == 10
+  and service[2].category == "Tailoring" and service[2].step == true)
+fire(f, "TRAINER_CLOSED")
+
 -- Next session: the client acknowledged up to #3, so the reload drops 1..3.
 local id = SpanreedDB.id
 SpanreedLink = { ack = { [id] = 3 } }
@@ -249,6 +332,117 @@ f = load()
 fire(f, "ADDON_LOADED", "Spanreed")
 check("catalog: merged generations are dropped", SpanreedDB.catalog.gens[1] == nil and SpanreedDB.catalog.gens[3] == nil
   and SpanreedDB.catalog.gen == 4 and SpanreedDB.catalog.gens[4] ~= nil)
+
+cat = SpanreedDB.catalog.gens[SpanreedDB.catalog.gen]
+
+local function lootItem(guid, item, count)
+  return { guid = guid, link = "|Hitem:" .. item .. "|h[item]|h", count = count }
+end
+
+spells[921] = "Pick Pocket"
+local bandit = "Creature-0-4372-0-11-301-0000000011"
+units.target = { guid = bandit, dead = false }
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-pick", 921)
+lootSlots = { lootItem(bandit, 2589, 1) }
+fire(f, "LOOT_OPENED")
+fire(f, "LOOT_CLOSED")
+gameTime = gameTime + 10
+fire(f, "LOOT_OPENED")
+fire(f, "LOOT_CLOSED")
+units.target = nil -- Looting the corpse still supplies its GUID in each slot.
+lootSlots = { lootItem(bandit, 7073, 2) }
+fire(f, "LOOT_OPENED")
+local pockets, corpse = cat.loot["npc:301|Pick Pocket"], cat.loot["npc:301"]
+check("loot: reopening pockets and later looting the kill count each action once",
+  pockets and pockets.opens == 1 and pockets.items[2589].total == 1 and not pockets.items[7073]
+  and corpse and corpse.opens == 1 and corpse.items[7073].total == 2)
+
+local vein = "GameObject-0-4372-0-11-1731-0000000012"
+spells[2575] = "Mining"
+lootSlots = { lootItem(vein, 2770, 3), lootItem(vein, 2835, 2) }
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-mine-1", 2575)
+fire(f, "LOOT_OPENED")
+fire(f, "LOOT_SLOT_CLEARED", 1)
+fire(f, "LOOT_CLOSED")
+lootSlots = { lootItem(vein, 2835, 2) } -- We left the stone behind.
+gameTime = gameTime + 5
+fire(f, "LOOT_OPENED")
+fire(f, "LOOT_CLOSED")
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-mine-reopen", 2575)
+fire(f, "LOOT_OPENED")
+local ore = cat.loot["object:1731|Mining"]
+check("loot: recasting on a partially looted vein does not count its remaining stone again",
+  ore and ore.opens == 1 and ore.items[2835].total == 2)
+fire(f, "LOOT_SLOT_CLEARED", 1)
+fire(f, "LOOT_CLOSED")
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-mine-2", 2575)
+fire(f, "LOOT_OPENED")
+check("loot: a second mining cast on a vein counts a new roll but reopening does not",
+  ore and ore.opens == 2 and ore.items[2770].drops == 1 and ore.items[2770].total == 3
+  and ore.items[2835] and ore.items[2835].total == 4)
+
+local hare = "Creature-0-4372-0-11-302-0000000013"
+units.target = { guid = hare, dead = true }
+lootSlots = {}
+fire(f, "LOOT_OPENED", false, true) -- A bag item is opened with a corpse still targeted.
+check("loot: an empty item container does not count the targeted corpse", cat.loot["npc:302"] == nil)
+IsFishingLoot = function() return true end
+fire(f, "LOOT_OPENED", false, false)
+IsFishingLoot = nil
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-unidentified-node", 2575)
+fire(f, "LOOT_OPENED", false, false)
+check("loot: an empty fishing or gathering window does not count the targeted corpse", cat.loot["npc:302"] == nil)
+units.softinteract = { guid = "Creature-0-4372-0-11-304-0000000014", dead = true }
+fire(f, "LOOT_OPENED", false, false)
+check("loot: the nearby interact corpse takes precedence over a different selected target",
+  cat.loot["npc:304"] and cat.loot["npc:304"].opens == 1 and cat.loot["npc:302"] == nil)
+units.softinteract = nil
+fire(f, "LOOT_CLOSED")
+fire(f, "LOOT_OPENED", false, false)
+fire(f, "LOOT_CLOSED")
+fire(f, "LOOT_OPENED", false, false)
+local empty = cat.loot["npc:302"]
+check("loot: an empty corpse counts once even with the per-slot source API present",
+  empty and empty.opens == 1 and next(empty.items) == nil)
+
+spells[7620] = "Fishing"
+gameTime = gameTime + 5
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-fish", 7620)
+gameTime = gameTime + 10 -- The bite comes well after the cast.
+units.target = nil
+function IsFishingLoot() return true end
+lootSlots = { lootItem("GameObject-0-4372-0-11-35591-0000000014", 6291, 1) }
+fire(f, "LOOT_OPENED")
+local fish = cat.loot["object:35591|Fishing"]
+check("loot: a late fishing bite keeps the fishing action",
+  fish and fish.opens == 1 and fish.items[6291].total == 1 and not cat.loot["object:35591"])
+IsFishingLoot = nil
+
+-- Reload as on a localized client. All mining ranks have the same localized spell name.
+spells[2575], spells[10248] = nil, "Bergbau"
+f = load()
+fire(f, "ADDON_LOADED", "Spanreed")
+cat = SpanreedDB.catalog.gens[SpanreedDB.catalog.gen]
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-before-mining-data", 133)
+spells[2575] = "Bergbau"
+local deposit = "GameObject-0-4372-0-11-175404-0000000015"
+fire(f, "UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-bergbau", 10248)
+lootSlots = { lootItem(deposit, 10620, 2) }
+fire(f, "LOOT_OPENED")
+local localized = cat.loot["object:175404|Mining"]
+check("loot: a localized rank uses the canonical key after its base spell becomes available",
+  localized and localized.items[10620].total == 2 and not cat.loot["object:175404"])
+
+-- A single slot can contain contributions from several sources, including one we cannot read.
+local plainGuid = "Creature-0-4372-0-11-303-0000000016"
+local mixed = lootItem(nil, 2589, 5)
+mixed.sources = { SECRET, 3, plainGuid, 2 }
+lootSlots = { mixed }
+local beforeMixed = size(cat.loot)
+fire(f, "LOOT_OPENED")
+local readable = cat.loot["npc:303"]
+check("loot: a restricted contributor leaves only the readable source's quantity",
+  size(cat.loot) == beforeMixed + 1 and readable and readable.opens == 1 and readable.items[2589].total == 2)
 
 -- Upgrade an existing flat v1 catalog before collecting any new observations.
 SpanreedDB = { id = "previous", catalog = { v = 1, gen = 1, vendor = { [1250] = { items = { [6270] = { limit = 1 } } } } } }

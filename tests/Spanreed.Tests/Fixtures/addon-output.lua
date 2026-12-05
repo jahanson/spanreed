@@ -89,6 +89,7 @@ SpanreedDB = {
 								["skill"] = "Tailoring",
 								["skillRank"] = 50,
 								["step"] = true,
+								["t"] = 1764900013,
 							}, -- [1]
 							{
 								["category"] = "Pants",
@@ -98,6 +99,7 @@ SpanreedDB = {
 								["name"] = "Brown Linen Pants",
 								["skill"] = "Tailoring",
 								["skillRank"] = 30,
+								["t"] = 1764900013,
 							}, -- [2]
 							{
 								["category"] = "Frost",
@@ -105,6 +107,7 @@ SpanreedDB = {
 								["level"] = 10,
 								["name"] = "Frost Armor",
 								["rank"] = "Rank 2",
+								["t"] = 1764900013,
 							}, -- [3]
 						},
 						["t"] = 1764900013,
@@ -119,12 +122,14 @@ SpanreedDB = {
 								["limit"] = -1,
 								["price"] = 10,
 								["stack"] = 1,
+								["t"] = 1764900011,
 							},
 							[6270] = {
 								["available"] = 0,
 								["limit"] = 1,
 								["price"] = 200,
 								["stack"] = 1,
+								["t"] = 1764900011,
 							},
 						},
 						["t"] = 1764900011,
