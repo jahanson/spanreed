@@ -26,7 +26,8 @@ fix the cause on `main` and run the Release workflow from `main` (`workflow_disp
 2. **windows** (`release` environment, OIDC): locked restore, C# tests, self-contained win-x64 publish, then
    Azure Artifact Signing of `Spanreed.exe`, `Spanreed.dll` and `Spanreed.Core.dll` (SHA-256, RFC 3161
    timestamp). It requires valid timestamped signatures from the expected publisher and the source version
-   in `Spanreed.dll`, then zips the app and the addon. See [SIGNING.md](SIGNING.md).
+   in `Spanreed.dll`, then zips the app and the addon, stamps the installer with the version and app zip
+   hash, signs it the same way and checks it. See [SIGNING.md](SIGNING.md).
 3. **publish** (Ubuntu, the only job with `contents: write`): writes `SHA256SUMS.txt` after signing, creates a
    draft release with all assets and then publishes it, which creates the tag. A prerelease version is marked prerelease and does
    not become Latest.
@@ -36,7 +37,9 @@ Assets:
 - `spanreed-<version>-win-x64.zip`: the self-contained app folder (no .NET or Windows App SDK install needed).
   Unzip anywhere and run `Spanreed.exe`. It also carries the addon for its "Install addon" button.
 - `spanreed-addon-<version>.zip`: the `Spanreed` addon folder alone, for `Interface\AddOns`.
-- `SHA256SUMS.txt`: SHA-256 of both zips.
+- `Install-Spanreed.ps1`: the signed installer for this release (see [INSTALLING.md](INSTALLING.md)). The
+  workflow writes the version and the app zip's SHA-256 into it before signing, so its signature covers the zip.
+- `SHA256SUMS.txt`: SHA-256 of the zips and the installer.
 
 The workflow never overwrites a release or asset. If it fails after creating a draft, inspect the draft and
 the run's artifacts, then finish or delete only that draft before rerunning from `main`. Never move a tag.

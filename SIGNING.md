@@ -40,8 +40,15 @@ branch but `main` and all PR jobs; the workflow also refuses any ref but `main`.
 
 Only Spanreed's own binaries in the self-contained publish folder: `Spanreed.exe`, `Spanreed.dll` and
 `Spanreed.Core.dll`, with SHA-256 and Microsoft's RFC 3161 timestamp service. The .NET and Windows App SDK
-files beside them are already Microsoft-signed. The addon is Lua source and is not signed. The checksum file
-is written after signing, so it covers the final signed zips. No unsigned fallback is allowed for a release.
+files beside them are already Microsoft-signed. The addon is Lua source and is not signed.
+
+The installer, `Install-Spanreed.ps1`, is signed in the same job after the zips exist. Its source in
+`scripts/` holds placeholders and refuses to run; the workflow replaces them with the version and the app
+zip's SHA-256, then signs the result. The installer checks its own signature and then the zip's hash, so
+one signature from the expected publisher covers every file in the self-contained app, including the
+unsigned JSON, resources and addon files and the Microsoft binaries. Unlike WowLive's installer, its signed
+bytes are not kept in git, so nobody re-signs it by hand. The checksum file is written after signing and
+only proves a download arrived intact. No unsigned fallback is allowed for a release.
 
 The repository's `NuGet.Config` is set aside during the signing step only and restored afterwards, even on
 failure: the action installs its `sign` tool with `dotnet tool install --add-source`, which the .NET SDK
