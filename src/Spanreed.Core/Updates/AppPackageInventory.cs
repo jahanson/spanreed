@@ -19,6 +19,7 @@ internal sealed class AppPackageInventory(SemVersion version, string zipDigest, 
     {
         using var archive = new ZipArchive(verifiedZip, ZipArchiveMode.Read, leaveOpen: true);
         Directory.CreateDirectory(folder);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
         var paths = new PackagePaths();
         var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in archive.Entries)
@@ -30,7 +31,11 @@ internal sealed class AppPackageInventory(SemVersion version, string zipDigest, 
             if ((entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0 || (type != 0 && type != (directory ? 0x4000 : 0x8000)))
                 throw new InvalidDataException($"Unsupported app package entry: {entry.FullName}.");
             paths.Add(relative, directory);
-            var path = Path.Combine(folder, relative);
+            // PackagePaths already refuses "..", rooted and drive paths; this second check keeps every
+            // write inside the folder even if that validation changes.
+            var path = Path.GetFullPath(Path.Combine(root, relative));
+            if (!path.StartsWith(root, StringComparison.Ordinal))
+                throw new InvalidDataException($"App package entry leaves the install folder: {entry.FullName}.");
             if (directory)
             {
                 Directory.CreateDirectory(path);

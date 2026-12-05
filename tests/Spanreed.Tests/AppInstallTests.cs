@@ -23,6 +23,7 @@ internal static class AppInstallTests
                 new AppInstallLayout(Path.Combine(root.FullName, "unavailable"), layout.Current).NewerForHandoff() is null);
             if (OperatingSystem.IsWindows()) CheckDeniedList(check, root);
             await CheckReservedReceiptName(check, root, app.Version);
+            await CheckUnsafeEntries(check, root, app.Version);
 
             var alternate = RegisterSecondApp(fixtures, secondZip, secondInstaller);
             using var firstHttp = FixtureClient(fixtures);
@@ -129,6 +130,28 @@ internal static class AppInstallTests
         catch (InvalidDataException) { rejected = true; }
         check("app inventory: the package cannot supply its own receipt under alternate casing",
             rejected && !stage.EnumerateFileSystemInfos().Any());
+    }
+
+    private static async Task CheckUnsafeEntries(Action<string, bool> check, DirectoryInfo temp, SemVersion version)
+    {
+        // Entries that would land outside the version folder ("Zip Slip"): each must be refused before any write.
+        string[] names = ["../escaped.txt", "dir/../../escaped.txt", "/rooted.txt", "C:/drive.txt", "dir\\..\\..\\escaped.txt"];
+        foreach (var name in names)
+        {
+            using var zip = new MemoryStream();
+            using (var archive = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
+            using (var writer = new StreamWriter(archive.CreateEntry(name).Open()))
+                writer.Write("outside");
+            var digest = Convert.ToHexStringLower(SHA256.HashData(zip.ToArray()));
+            zip.Position = 0;
+            var parent = temp.CreateSubdirectory("unsafe-" + Guid.NewGuid().ToString("N"));
+            var stage = parent.CreateSubdirectory("v" + version);
+            bool rejected = false;
+            try { await AppPackageInventory.ExtractAsync(zip, stage.FullName, version, digest, CancellationToken.None); }
+            catch (InvalidDataException) { rejected = true; }
+            check($"app inventory: the entry {name} is refused and nothing is written",
+                rejected && !stage.EnumerateFileSystemInfos().Any() && parent.EnumerateFileSystemInfos().Single().FullName == stage.FullName);
+        }
     }
 
     private static async Task CheckPackageInventory(Action<string, bool> check, ReleaseFeed feed, ReleaseInfo app, byte[] zip, AppInstallLayout layout, string next)
