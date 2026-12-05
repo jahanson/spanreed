@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org/). A release's GitHub notes are its section below,
 so each section must state what was actually verified.
 
-## [Unreleased]
+## [0.1.2] - 2026-12-05
 
 ### Added
 
@@ -17,6 +17,16 @@ so each section must state what was actually verified.
 - Starting the installer from Windows PowerShell 5.1 failed on its `#Requires -Version 7.4` line. It now hands
   itself to `pwsh` with the same arguments, or says how to install PowerShell 7 when `pwsh` is missing. The
   documented install command runs it with `pwsh -NoProfile -File`, which works from either shell.
+
+### Verification
+
+- CI passed on Ubuntu (Lua addon test, installer lint with PSScriptAnalyzer 1.25.0, version check) and Windows
+  (locked restore, format check, C# tests, self-contained publish). A new Windows check starts the installer
+  from Windows PowerShell 5.1 and confirms it hands itself to `pwsh` with its arguments intact: the source
+  copy, a relative `-InstallRoot`, and a spaced path with a trailing backslash plus every switch.
+- The 0.1.1 installer was run on Windows with `pwsh -File` and installed to the default location with the
+  Start Menu shortcut. The `spanreed` launcher and the PATH change are new here and first run when this
+  release is installed. The addon has still not run in the real game.
 
 ## [0.1.1] - 2026-12-05
 
