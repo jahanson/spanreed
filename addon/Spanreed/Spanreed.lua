@@ -151,8 +151,14 @@ end
 
 local function openGeneration()
   local c = db.catalog
-  if type(c) ~= "table" or c.v ~= CATALOG_VERSION or type(c.gens) ~= "table" then
+  if type(c) ~= "table" or c.v ~= CATALOG_VERSION or (c.gens ~= nil and type(c.gens) ~= "table") then
     c = { v = CATALOG_VERSION, gen = 0, gens = {} }
+    db.catalog = c
+  elseif c.gens == nil then
+    -- The first v1 format kept all observations in one table. Seal that snapshot as its first generation.
+    c = { v = CATALOG_VERSION, gen = 1, gens = {
+      [1] = { t = db.savedAt, npc = c.npc or {}, vendor = c.vendor or {}, trainer = c.trainer or {}, loot = c.loot or {} },
+    } }
     db.catalog = c
   end
   -- Drop every generation the desktop client has merged.

@@ -250,5 +250,13 @@ fire(f, "ADDON_LOADED", "Spanreed")
 check("catalog: merged generations are dropped", SpanreedDB.catalog.gens[1] == nil and SpanreedDB.catalog.gens[3] == nil
   and SpanreedDB.catalog.gen == 4 and SpanreedDB.catalog.gens[4] ~= nil)
 
+-- Upgrade an existing flat v1 catalog before collecting any new observations.
+SpanreedDB = { id = "previous", catalog = { v = 1, gen = 1, vendor = { [1250] = { items = { [6270] = { limit = 1 } } } } } }
+f = load()
+fire(f, "ADDON_LOADED", "Spanreed")
+local migrated = SpanreedDB.catalog
+check("catalog: an upgrade preserves previous observations in a sealed generation", migrated.gen == 2
+  and migrated.gens[1].vendor[1250].items[6270].limit == 1 and next(migrated.gens[2].vendor) == nil)
+
 io.write(failures == 0 and "addon: all passed\n" or ("addon: " .. failures .. " failed\n"))
 os.exit(failures == 0 and 0 or 1)
