@@ -1,5 +1,7 @@
 # Spanreed
 
+<img align="right" src="docs/branding/ruby-reed.svg" width="88" height="88" alt="Ruby Reed, a ruby-tipped gold pen">
+
 A WoW Forever addon plus a WinUI 3 desktop client that syncs what you did in game, the same way
 Wowhead, Raider.IO and WeakAuras Companion do it: the addon writes SavedVariables, the client reads
 them the moment WoW saves, and writes a small generated addon back to acknowledge what it kept.

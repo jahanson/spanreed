@@ -1,0 +1,873 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 850 850" width="850" height="850" role="img">
+  <title>Ruby Reed</title>
+  <defs>
+    <linearGradient id="gold-bezel" gradientUnits="userSpaceOnUse" x1="711.03" y1="59.18" x2="711.55" y2="314.88">
+      <stop offset="0.000" stop-color="#5d2808" />
+      <stop offset="0.167" stop-color="#74390d" />
+      <stop offset="0.333" stop-color="#4c1203" />
+      <stop offset="0.500" stop-color="#381303" />
+      <stop offset="0.667" stop-color="#3f1604" />
+      <stop offset="0.833" stop-color="#3e1604" />
+      <stop offset="1.000" stop-color="#3e1604" />
+    </linearGradient>
+    <linearGradient id="bezel-left-shadow" gradientUnits="userSpaceOnUse" x1="563.32" y1="131.62" x2="556.50" y2="123.97">
+      <stop offset="0.000" stop-color="#9c510c" />
+      <stop offset="0.167" stop-color="#994c09" />
+      <stop offset="0.333" stop-color="#9d4e0a" />
+      <stop offset="0.500" stop-color="#a2520c" />
+      <stop offset="0.667" stop-color="#a6550c" />
+      <stop offset="0.833" stop-color="#aa570d" />
+      <stop offset="1.000" stop-color="#aa570d" />
+    </linearGradient>
+    <linearGradient id="bezel-left-bevel" gradientUnits="userSpaceOnUse" x1="601.88" y1="61.18" x2="586.22" y2="121.21">
+      <stop offset="0.000" stop-color="#ac5d14" />
+      <stop offset="0.167" stop-color="#b06017" />
+      <stop offset="0.333" stop-color="#b8671a" />
+      <stop offset="0.500" stop-color="#b9681a" />
+      <stop offset="0.667" stop-color="#b86619" />
+      <stop offset="0.833" stop-color="#bb6a1a" />
+      <stop offset="1.000" stop-color="#bd6e1b" />
+    </linearGradient>
+    <linearGradient id="bezel-crown" gradientUnits="userSpaceOnUse" x1="684.04" y1="78.57" x2="674.29" y2="46.31">
+      <stop offset="0.000" stop-color="#fac560" />
+      <stop offset="0.167" stop-color="#fac25c" />
+      <stop offset="0.333" stop-color="#fac159" />
+      <stop offset="0.500" stop-color="#f9be56" />
+      <stop offset="0.667" stop-color="#f6ba50" />
+      <stop offset="0.833" stop-color="#f4b84e" />
+      <stop offset="1.000" stop-color="#f5bc5c" />
+    </linearGradient>
+    <linearGradient id="bezel-crown-glint" gradientUnits="userSpaceOnUse" x1="674.16" y1="72.19" x2="619.50" y2="69.36">
+      <stop offset="0.000" stop-color="#facd6d" />
+      <stop offset="0.167" stop-color="#fbcb67" />
+      <stop offset="0.333" stop-color="#fbcf6f" />
+      <stop offset="0.500" stop-color="#fbd776" />
+      <stop offset="0.667" stop-color="#fcdc87" />
+      <stop offset="0.833" stop-color="#fcf4b2" />
+      <stop offset="1.000" stop-color="#fcf3aa" />
+    </linearGradient>
+    <linearGradient id="bezel-top-right" gradientUnits="userSpaceOnUse" x1="775.44" y1="83.37" x2="755.22" y2="116.66">
+      <stop offset="0.000" stop-color="#cd8129" />
+      <stop offset="0.167" stop-color="#d48a2c" />
+      <stop offset="0.333" stop-color="#da9030" />
+      <stop offset="0.500" stop-color="#e19936" />
+      <stop offset="0.667" stop-color="#f1b049" />
+      <stop offset="0.833" stop-color="#fbcd6a" />
+      <stop offset="1.000" stop-color="#fce895" />
+    </linearGradient>
+    <linearGradient id="bezel-right" gradientUnits="userSpaceOnUse" x1="801.75" y1="231.32" x2="781.45" y2="138.85">
+      <stop offset="0.000" stop-color="#bd6a1a" />
+      <stop offset="0.167" stop-color="#ad5c14" />
+      <stop offset="0.333" stop-color="#a4530f" />
+      <stop offset="0.500" stop-color="#9f4e0d" />
+      <stop offset="0.667" stop-color="#984a0d" />
+      <stop offset="0.833" stop-color="#8d430b" />
+      <stop offset="1.000" stop-color="#823e0a" />
+    </linearGradient>
+    <linearGradient id="bezel-inner-glint" gradientUnits="userSpaceOnUse" x1="779.58" y1="191.67" x2="773.22" y2="191.49">
+      <stop offset="0.000" stop-color="#b05e13" />
+      <stop offset="0.167" stop-color="#c47722" />
+      <stop offset="0.333" stop-color="#da902f" />
+      <stop offset="0.500" stop-color="#e9a23a" />
+      <stop offset="0.667" stop-color="#e79f3a" />
+      <stop offset="0.833" stop-color="#e9a13d" />
+      <stop offset="1.000" stop-color="#f6b94c" />
+    </linearGradient>
+    <linearGradient id="bezel-low-facet" gradientUnits="userSpaceOnUse" x1="762.99" y1="297.78" x2="760.38" y2="241.74">
+      <stop offset="0.000" stop-color="#924710" />
+      <stop offset="0.167" stop-color="#8e4610" />
+      <stop offset="0.333" stop-color="#8a420e" />
+      <stop offset="0.500" stop-color="#833e0c" />
+      <stop offset="0.667" stop-color="#77380b" />
+      <stop offset="0.833" stop-color="#6f3209" />
+      <stop offset="1.000" stop-color="#6a2f08" />
+    </linearGradient>
+    <linearGradient id="bezel-low-shade" gradientUnits="userSpaceOnUse" x1="730.19" y1="299.56" x2="714.19" y2="298.48">
+      <stop offset="0.000" stop-color="#793808" />
+      <stop offset="0.167" stop-color="#6e320a" />
+      <stop offset="0.333" stop-color="#6b310a" />
+      <stop offset="0.500" stop-color="#642d09" />
+      <stop offset="0.667" stop-color="#602a08" />
+      <stop offset="0.833" stop-color="#5c2708" />
+      <stop offset="1.000" stop-color="#582508" />
+    </linearGradient>
+    <linearGradient id="ruby-body" gradientUnits="userSpaceOnUse" x1="783.77" y1="268.95" x2="355.96" y2="330.10">
+      <stop offset="0.000" stop-color="#620408" />
+      <stop offset="0.167" stop-color="#671c1f" />
+      <stop offset="0.333" stop-color="#740722" />
+      <stop offset="0.500" stop-color="#4a0c08" />
+      <stop offset="0.667" stop-color="#4c0a08" />
+      <stop offset="0.833" stop-color="#4b0a04" />
+      <stop offset="1.000" stop-color="#520505" />
+    </linearGradient>
+    <linearGradient id="ruby-cochineal" gradientUnits="userSpaceOnUse" x1="469.06" y1="359.56" x2="427.65" y2="264.97">
+      <stop offset="0.000" stop-color="#f9435d" />
+      <stop offset="0.167" stop-color="#fa3a54" />
+      <stop offset="0.333" stop-color="#f21d38" />
+      <stop offset="0.500" stop-color="#e6112c" />
+      <stop offset="0.667" stop-color="#de0923" />
+      <stop offset="0.833" stop-color="#bf0316" />
+      <stop offset="1.000" stop-color="#95020d" />
+    </linearGradient>
+    <linearGradient id="ruby-upper-wing" gradientUnits="userSpaceOnUse" x1="566.87" y1="222.98" x2="550.97" y2="115.36">
+      <stop offset="0.000" stop-color="#e94c6b" />
+      <stop offset="0.167" stop-color="#e94867" />
+      <stop offset="0.333" stop-color="#df3d5c" />
+      <stop offset="0.500" stop-color="#d22f4a" />
+      <stop offset="0.667" stop-color="#c62741" />
+      <stop offset="0.833" stop-color="#bf253e" />
+      <stop offset="1.000" stop-color="#bf283f" />
+    </linearGradient>
+    <linearGradient id="ruby-table-shadow" gradientUnits="userSpaceOnUse" x1="710.42" y1="178.30" x2="683.59" y2="126.25">
+      <stop offset="0.000" stop-color="#f5719c" />
+      <stop offset="0.167" stop-color="#ee557b" />
+      <stop offset="0.333" stop-color="#eb4e74" />
+      <stop offset="0.500" stop-color="#e84a6f" />
+      <stop offset="0.667" stop-color="#e24063" />
+      <stop offset="0.833" stop-color="#dc3a5b" />
+      <stop offset="1.000" stop-color="#d83858" />
+    </linearGradient>
+    <linearGradient id="ruby-table-light" gradientUnits="userSpaceOnUse" x1="668.37" y1="149.90" x2="636.29" y2="101.44">
+      <stop offset="0.000" stop-color="#fbdcf0" />
+      <stop offset="0.167" stop-color="#fbd0e9" />
+      <stop offset="0.333" stop-color="#fbbcd9" />
+      <stop offset="0.500" stop-color="#fbb6d3" />
+      <stop offset="0.667" stop-color="#faa8c6" />
+      <stop offset="0.833" stop-color="#fba1c0" />
+      <stop offset="1.000" stop-color="#faa1c0" />
+    </linearGradient>
+    <linearGradient id="ruby-table-rim" gradientUnits="userSpaceOnUse" x1="651.08" y1="176.00" x2="651.00" y2="189.37">
+      <stop offset="0.000" stop-color="#e96a8b" />
+      <stop offset="0.167" stop-color="#db6988" />
+      <stop offset="0.333" stop-color="#f089b0" />
+      <stop offset="0.500" stop-color="#e7829f" />
+      <stop offset="0.667" stop-color="#f2c7ce" />
+      <stop offset="0.833" stop-color="#eaa9af" />
+      <stop offset="1.000" stop-color="#f24e5c" />
+    </linearGradient>
+    <linearGradient id="ruby-right-crown" gradientUnits="userSpaceOnUse" x1="776.10" y1="200.51" x2="709.68" y2="118.67">
+      <stop offset="0.000" stop-color="#d40e33" />
+      <stop offset="0.167" stop-color="#c80d33" />
+      <stop offset="0.333" stop-color="#ab031e" />
+      <stop offset="0.500" stop-color="#9b0117" />
+      <stop offset="0.667" stop-color="#930114" />
+      <stop offset="0.833" stop-color="#830110" />
+      <stop offset="1.000" stop-color="#73010d" />
+    </linearGradient>
+    <linearGradient id="ruby-center" gradientUnits="userSpaceOnUse" x1="615.30" y1="175.34" x2="596.80" y2="302.36">
+      <stop offset="0.000" stop-color="#920109" />
+      <stop offset="0.167" stop-color="#94010a" />
+      <stop offset="0.333" stop-color="#9e0109" />
+      <stop offset="0.500" stop-color="#ae0109" />
+      <stop offset="0.667" stop-color="#bc010b" />
+      <stop offset="0.833" stop-color="#cb0112" />
+      <stop offset="1.000" stop-color="#d40110" />
+    </linearGradient>
+    <linearGradient id="ruby-inner-red" gradientUnits="userSpaceOnUse" x1="589.20" y1="331.82" x2="567.93" y2="274.08">
+      <stop offset="0.000" stop-color="#f90c20" />
+      <stop offset="0.167" stop-color="#f60716" />
+      <stop offset="0.333" stop-color="#e60311" />
+      <stop offset="0.500" stop-color="#d3020f" />
+      <stop offset="0.667" stop-color="#c2010e" />
+      <stop offset="0.833" stop-color="#bb0111" />
+      <stop offset="1.000" stop-color="#b90112" />
+    </linearGradient>
+    <linearGradient id="ruby-heart" gradientUnits="userSpaceOnUse" x1="507.35" y1="339.96" x2="483.32" y2="322.07">
+      <stop offset="0.000" stop-color="#df0115" />
+      <stop offset="0.167" stop-color="#e30216" />
+      <stop offset="0.333" stop-color="#df0114" />
+      <stop offset="0.500" stop-color="#da0114" />
+      <stop offset="0.667" stop-color="#d70117" />
+      <stop offset="0.833" stop-color="#cf0117" />
+      <stop offset="1.000" stop-color="#cf0116" />
+    </linearGradient>
+    <linearGradient id="ruby-spark" gradientUnits="userSpaceOnUse" x1="554.95" y1="268.96" x2="484.37" y2="256.81">
+      <stop offset="0.000" stop-color="#f92136" />
+      <stop offset="0.167" stop-color="#f93b4d" />
+      <stop offset="0.333" stop-color="#fb5b6f" />
+      <stop offset="0.500" stop-color="#faa3b2" />
+      <stop offset="0.667" stop-color="#fab8c1" />
+      <stop offset="0.833" stop-color="#fac6d2" />
+      <stop offset="1.000" stop-color="#fbe3ed" />
+    </linearGradient>
+    <linearGradient id="ruby-near-vertex" gradientUnits="userSpaceOnUse" x1="420.78" y1="415.57" x2="365.13" y2="374.04">
+      <stop offset="0.000" stop-color="#d51131" />
+      <stop offset="0.167" stop-color="#d91334" />
+      <stop offset="0.333" stop-color="#bb0724" />
+      <stop offset="0.500" stop-color="#ae041f" />
+      <stop offset="0.667" stop-color="#a5041b" />
+      <stop offset="0.833" stop-color="#9e0319" />
+      <stop offset="1.000" stop-color="#8a0213" />
+    </linearGradient>
+    <linearGradient id="ruby-lower-crown" gradientUnits="userSpaceOnUse" x1="603.93" y1="400.44" x2="575.27" y2="341.51">
+      <stop offset="0.000" stop-color="#86021c" />
+      <stop offset="0.167" stop-color="#78011a" />
+      <stop offset="0.333" stop-color="#6d0119" />
+      <stop offset="0.500" stop-color="#660118" />
+      <stop offset="0.667" stop-color="#5a0115" />
+      <stop offset="0.833" stop-color="#520112" />
+      <stop offset="1.000" stop-color="#500111" />
+    </linearGradient>
+    <linearGradient id="ruby-lower-flash" gradientUnits="userSpaceOnUse" x1="560.49" y1="450.02" x2="535.63" y2="396.12">
+      <stop offset="0.000" stop-color="#af0e36" />
+      <stop offset="0.167" stop-color="#b10d36" />
+      <stop offset="0.333" stop-color="#b60e38" />
+      <stop offset="0.500" stop-color="#a90e36" />
+      <stop offset="0.667" stop-color="#500707" />
+      <stop offset="0.833" stop-color="#421202" />
+      <stop offset="1.000" stop-color="#3f1303" />
+    </linearGradient>
+    <linearGradient id="ruby-low-right" gradientUnits="userSpaceOnUse" x1="499.61" y1="481.47" x2="472.46" y2="468.20">
+      <stop offset="0.000" stop-color="#950a2a" />
+      <stop offset="0.167" stop-color="#890726" />
+      <stop offset="0.333" stop-color="#860624" />
+      <stop offset="0.500" stop-color="#820523" />
+      <stop offset="0.667" stop-color="#820420" />
+      <stop offset="0.833" stop-color="#81021a" />
+      <stop offset="1.000" stop-color="#820317" />
+    </linearGradient>
+    <linearGradient id="ruby-low-facet" gradientUnits="userSpaceOnUse" x1="482.24" y1="357.52" x2="454.97" y2="479.06">
+      <stop offset="0.000" stop-color="#5b010b" />
+      <stop offset="0.167" stop-color="#69010d" />
+      <stop offset="0.333" stop-color="#67010e" />
+      <stop offset="0.500" stop-color="#5d010f" />
+      <stop offset="0.667" stop-color="#54030a" />
+      <stop offset="0.833" stop-color="#51040b" />
+      <stop offset="1.000" stop-color="#52050c" />
+    </linearGradient>
+    <linearGradient id="ruby-outer-tip" gradientUnits="userSpaceOnUse" x1="707.85" y1="236.09" x2="679.67" y2="220.03">
+      <stop offset="0.000" stop-color="#500110" />
+      <stop offset="0.167" stop-color="#530112" />
+      <stop offset="0.333" stop-color="#560114" />
+      <stop offset="0.500" stop-color="#550110" />
+      <stop offset="0.667" stop-color="#53010b" />
+      <stop offset="0.833" stop-color="#59010b" />
+      <stop offset="1.000" stop-color="#760005" />
+    </linearGradient>
+    <linearGradient id="ruby-outer-reflection" gradientUnits="userSpaceOnUse" x1="723.64" y1="284.52" x2="696.03" y2="230.36">
+      <stop offset="0.000" stop-color="#b00221" />
+      <stop offset="0.167" stop-color="#a10120" />
+      <stop offset="0.333" stop-color="#90011e" />
+      <stop offset="0.500" stop-color="#71011b" />
+      <stop offset="0.667" stop-color="#640119" />
+      <stop offset="0.833" stop-color="#5b0117" />
+      <stop offset="1.000" stop-color="#540113" />
+    </linearGradient>
+    <linearGradient id="gold-grip" gradientUnits="userSpaceOnUse" x1="341.24" y1="487.26" x2="339.64" y2="489.51">
+      <stop offset="0.000" stop-color="#401603" />
+      <stop offset="0.167" stop-color="#451903" />
+      <stop offset="0.333" stop-color="#4f1d04" />
+      <stop offset="0.500" stop-color="#592605" />
+      <stop offset="0.667" stop-color="#672e07" />
+      <stop offset="0.833" stop-color="#753609" />
+      <stop offset="1.000" stop-color="#783a0a" />
+    </linearGradient>
+    <linearGradient id="grip-side-shadow" gradientUnits="userSpaceOnUse" x1="380.84" y1="536.81" x2="337.21" y2="553.46">
+      <stop offset="0.000" stop-color="#431904" />
+      <stop offset="0.167" stop-color="#5c2707" />
+      <stop offset="0.333" stop-color="#6c3008" />
+      <stop offset="0.500" stop-color="#753609" />
+      <stop offset="0.667" stop-color="#7a390a" />
+      <stop offset="0.833" stop-color="#813c0a" />
+      <stop offset="1.000" stop-color="#8d420c" />
+    </linearGradient>
+    <linearGradient id="grip-mid-gold" gradientUnits="userSpaceOnUse" x1="348.03" y1="503.34" x2="316.20" y2="537.80">
+      <stop offset="0.000" stop-color="#bd6a1b" />
+      <stop offset="0.167" stop-color="#c3711d" />
+      <stop offset="0.333" stop-color="#c97820" />
+      <stop offset="0.500" stop-color="#d08125" />
+      <stop offset="0.667" stop-color="#d88a29" />
+      <stop offset="0.833" stop-color="#e19531" />
+      <stop offset="1.000" stop-color="#f1ad40" />
+    </linearGradient>
+    <linearGradient id="grip-edge-light" gradientUnits="userSpaceOnUse" x1="307.49" y1="516.43" x2="288.76" y2="489.60">
+      <stop offset="0.000" stop-color="#fbf8c1" />
+      <stop offset="0.167" stop-color="#fcf0aa" />
+      <stop offset="0.333" stop-color="#fbec9f" />
+      <stop offset="0.500" stop-color="#fbea9a" />
+      <stop offset="0.667" stop-color="#e9a741" />
+      <stop offset="0.833" stop-color="#e09b3b" />
+      <stop offset="1.000" stop-color="#da9233" />
+    </linearGradient>
+    <linearGradient id="grip-band" gradientUnits="userSpaceOnUse" x1="309.63" y1="525.32" x2="301.74" y2="592.03">
+      <stop offset="0.000" stop-color="#91450b" />
+      <stop offset="0.167" stop-color="#98490a" />
+      <stop offset="0.333" stop-color="#904309" />
+      <stop offset="0.500" stop-color="#843d08" />
+      <stop offset="0.667" stop-color="#763608" />
+      <stop offset="0.833" stop-color="#6f3308" />
+      <stop offset="1.000" stop-color="#7a390a" />
+    </linearGradient>
+    <linearGradient id="collar" gradientUnits="userSpaceOnUse" x1="450.98" y1="535.95" x2="339.60" y2="385.88">
+      <stop offset="0.000" stop-color="#3f1504" />
+      <stop offset="0.167" stop-color="#4a0705" />
+      <stop offset="0.333" stop-color="#4c1a04" />
+      <stop offset="0.500" stop-color="#572105" />
+      <stop offset="0.667" stop-color="#f3c273" />
+      <stop offset="0.833" stop-color="#f1af44" />
+      <stop offset="1.000" stop-color="#d38b30" />
+    </linearGradient>
+    <linearGradient id="collar-top" gradientUnits="userSpaceOnUse" x1="347.28" y1="428.66" x2="325.23" y2="415.54">
+      <stop offset="0.000" stop-color="#fbd074" />
+      <stop offset="0.167" stop-color="#facd6f" />
+      <stop offset="0.333" stop-color="#dc9334" />
+      <stop offset="0.500" stop-color="#da9233" />
+      <stop offset="0.667" stop-color="#d0852c" />
+      <stop offset="0.833" stop-color="#ce842c" />
+      <stop offset="1.000" stop-color="#d48a2f" />
+    </linearGradient>
+    <linearGradient id="collar-band" gradientUnits="userSpaceOnUse" x1="422.46" y1="428.84" x2="421.27" y2="505.70">
+      <stop offset="0.000" stop-color="#fceaa5" />
+      <stop offset="0.167" stop-color="#fcf6bb" />
+      <stop offset="0.333" stop-color="#fac35d" />
+      <stop offset="0.500" stop-color="#dd922f" />
+      <stop offset="0.667" stop-color="#c3711e" />
+      <stop offset="0.833" stop-color="#bd691a" />
+      <stop offset="1.000" stop-color="#d4882e" />
+    </linearGradient>
+    <linearGradient id="collar-face" gradientUnits="userSpaceOnUse" x1="362.41" y1="478.25" x2="360.82" y2="437.58">
+      <stop offset="0.000" stop-color="#fac157" />
+      <stop offset="0.167" stop-color="#f9bf53" />
+      <stop offset="0.333" stop-color="#f2b246" />
+      <stop offset="0.500" stop-color="#e29d36" />
+      <stop offset="0.667" stop-color="#d88f2f" />
+      <stop offset="0.833" stop-color="#ca7e26" />
+      <stop offset="1.000" stop-color="#c27420" />
+    </linearGradient>
+    <linearGradient id="collar-slope" gradientUnits="userSpaceOnUse" x1="408.17" y1="524.25" x2="398.04" y2="468.09">
+      <stop offset="0.000" stop-color="#a1500e" />
+      <stop offset="0.167" stop-color="#9b4b0d" />
+      <stop offset="0.333" stop-color="#91440c" />
+      <stop offset="0.500" stop-color="#893f0a" />
+      <stop offset="0.667" stop-color="#843d09" />
+      <stop offset="0.833" stop-color="#7c3a09" />
+      <stop offset="1.000" stop-color="#733507" />
+    </linearGradient>
+    <linearGradient id="collar-lip" gradientUnits="userSpaceOnUse" x1="395.14" y1="466.68" x2="392.94" y2="542.81">
+      <stop offset="0.000" stop-color="#8f4309" />
+      <stop offset="0.167" stop-color="#944708" />
+      <stop offset="0.333" stop-color="#8b4107" />
+      <stop offset="0.500" stop-color="#763709" />
+      <stop offset="0.667" stop-color="#723409" />
+      <stop offset="0.833" stop-color="#713309" />
+      <stop offset="1.000" stop-color="#6e3108" />
+    </linearGradient>
+    <linearGradient id="collar-spark" gradientUnits="userSpaceOnUse" x1="355.81" y1="427.54" x2="350.45" y2="422.27">
+      <stop offset="0.000" stop-color="#f9c15a" />
+      <stop offset="0.167" stop-color="#f9c15a" />
+      <stop offset="0.333" stop-color="#fbc75f" />
+      <stop offset="0.500" stop-color="#fce491" />
+      <stop offset="0.667" stop-color="#fcf7b9" />
+      <stop offset="0.833" stop-color="#fbfad0" />
+      <stop offset="1.000" stop-color="#fafad5" />
+    </linearGradient>
+    <linearGradient id="nib" gradientUnits="userSpaceOnUse" x1="287.24" y1="685.28" x2="163.72" y2="597.16">
+      <stop offset="0.000" stop-color="#481c06" />
+      <stop offset="0.167" stop-color="#682e08" />
+      <stop offset="0.333" stop-color="#3d1604" />
+      <stop offset="0.500" stop-color="#3f1704" />
+      <stop offset="0.667" stop-color="#562307" />
+      <stop offset="0.833" stop-color="#421a05" />
+      <stop offset="1.000" stop-color="#662c09" />
+    </linearGradient>
+    <linearGradient id="nib-flank" gradientUnits="userSpaceOnUse" x1="307.56" y1="636.52" x2="272.48" y2="620.09">
+      <stop offset="0.000" stop-color="#5f2908" />
+      <stop offset="0.167" stop-color="#76370b" />
+      <stop offset="0.333" stop-color="#7b3b0b" />
+      <stop offset="0.500" stop-color="#aa5c18" />
+      <stop offset="0.667" stop-color="#a95b18" />
+      <stop offset="0.833" stop-color="#964b13" />
+      <stop offset="1.000" stop-color="#7c3b0b" />
+    </linearGradient>
+    <linearGradient id="nib-face" gradientUnits="userSpaceOnUse" x1="175.97" y1="778.60" x2="157.98" y2="636.39">
+      <stop offset="0.000" stop-color="#fbd47a" />
+      <stop offset="0.167" stop-color="#fbcc6d" />
+      <stop offset="0.333" stop-color="#f9bf59" />
+      <stop offset="0.500" stop-color="#f0b049" />
+      <stop offset="0.667" stop-color="#dd973a" />
+      <stop offset="0.833" stop-color="#ca812e" />
+      <stop offset="1.000" stop-color="#c17629" />
+    </linearGradient>
+    <linearGradient id="nib-top" gradientUnits="userSpaceOnUse" x1="248.17" y1="542.97" x2="242.65" y2="653.83">
+      <stop offset="0.000" stop-color="#bc6f24" />
+      <stop offset="0.167" stop-color="#d48a2f" />
+      <stop offset="0.333" stop-color="#e59d38" />
+      <stop offset="0.500" stop-color="#f0ad42" />
+      <stop offset="0.667" stop-color="#f9c058" />
+      <stop offset="0.833" stop-color="#fbd679" />
+      <stop offset="1.000" stop-color="#fce99f" />
+    </linearGradient>
+    <linearGradient id="nib-top-glint" gradientUnits="userSpaceOnUse" x1="173.03" y1="630.83" x2="169.26" y2="570.94">
+      <stop offset="0.000" stop-color="#fcfacc" />
+      <stop offset="0.167" stop-color="#fcf9c8" />
+      <stop offset="0.333" stop-color="#fcf7c1" />
+      <stop offset="0.500" stop-color="#fceba6" />
+      <stop offset="0.667" stop-color="#fbdd8d" />
+      <stop offset="0.833" stop-color="#fbd57e" />
+      <stop offset="1.000" stop-color="#fbd278" />
+    </linearGradient>
+    <linearGradient id="nib-underbevel" gradientUnits="userSpaceOnUse" x1="186.14" y1="755.14" x2="178.53" y2="741.54">
+      <stop offset="0.000" stop-color="#823f0d" />
+      <stop offset="0.167" stop-color="#7c3d0d" />
+      <stop offset="0.333" stop-color="#7a3c0c" />
+      <stop offset="0.500" stop-color="#7b3c0d" />
+      <stop offset="0.667" stop-color="#843e0d" />
+      <stop offset="0.833" stop-color="#f9d781" />
+      <stop offset="1.000" stop-color="#fbd47c" />
+    </linearGradient>
+    <radialGradient id="metal-light">
+      <stop offset="0" stop-color="#ffe7ab" stop-opacity="1.000" />
+      <stop offset="0.2" stop-color="#ffe7ab" stop-opacity="0.866" />
+      <stop offset="0.45" stop-color="#ffe7ab" stop-opacity="0.478" />
+      <stop offset="0.65" stop-color="#ffe7ab" stop-opacity="0.202" />
+      <stop offset="0.82" stop-color="#ffe7ab" stop-opacity="0.062" />
+      <stop offset="1" stop-color="#ffe7ab" stop-opacity="0.000" />
+    </radialGradient>
+    <radialGradient id="metal-shadow">
+      <stop offset="0" stop-color="#6f2b08" stop-opacity="1.000" />
+      <stop offset="0.2" stop-color="#6f2b08" stop-opacity="0.866" />
+      <stop offset="0.45" stop-color="#6f2b08" stop-opacity="0.478" />
+      <stop offset="0.65" stop-color="#6f2b08" stop-opacity="0.202" />
+      <stop offset="0.82" stop-color="#6f2b08" stop-opacity="0.062" />
+      <stop offset="1" stop-color="#6f2b08" stop-opacity="0.000" />
+    </radialGradient>
+    <radialGradient id="stone-light">
+      <stop offset="0" stop-color="#ff7184" stop-opacity="1.000" />
+      <stop offset="0.2" stop-color="#ff7184" stop-opacity="0.866" />
+      <stop offset="0.45" stop-color="#ff7184" stop-opacity="0.478" />
+      <stop offset="0.65" stop-color="#ff7184" stop-opacity="0.202" />
+      <stop offset="0.82" stop-color="#ff7184" stop-opacity="0.062" />
+      <stop offset="1" stop-color="#ff7184" stop-opacity="0.000" />
+    </radialGradient>
+    <radialGradient id="stone-shadow">
+      <stop offset="0" stop-color="#530016" stop-opacity="1.000" />
+      <stop offset="0.2" stop-color="#530016" stop-opacity="0.866" />
+      <stop offset="0.45" stop-color="#530016" stop-opacity="0.478" />
+      <stop offset="0.65" stop-color="#530016" stop-opacity="0.202" />
+      <stop offset="0.82" stop-color="#530016" stop-opacity="0.062" />
+      <stop offset="1" stop-color="#530016" stop-opacity="0.000" />
+    </radialGradient>
+    <radialGradient id="crown-light">
+      <stop offset="0" stop-color="#fff0f2" stop-opacity="1.000" />
+      <stop offset="0.2" stop-color="#fff0f2" stop-opacity="0.866" />
+      <stop offset="0.45" stop-color="#fff0f2" stop-opacity="0.478" />
+      <stop offset="0.65" stop-color="#fff0f2" stop-opacity="0.202" />
+      <stop offset="0.82" stop-color="#fff0f2" stop-opacity="0.062" />
+      <stop offset="1" stop-color="#fff0f2" stop-opacity="0.000" />
+    </radialGradient>
+    <clipPath id="clip-bezel-crown">
+      <use xlink:href="#piece-bezel-crown" />
+    </clipPath>
+    <clipPath id="clip-bezel-top-right">
+      <use xlink:href="#piece-bezel-top-right" />
+    </clipPath>
+    <clipPath id="clip-ruby-cochineal">
+      <use xlink:href="#piece-ruby-cochineal" />
+    </clipPath>
+    <clipPath id="clip-ruby-upper-wing">
+      <use xlink:href="#piece-ruby-upper-wing" />
+    </clipPath>
+    <clipPath id="clip-ruby-table-shadow">
+      <use xlink:href="#piece-ruby-table-shadow" />
+    </clipPath>
+    <clipPath id="clip-ruby-table-light">
+      <use xlink:href="#piece-ruby-table-light" />
+    </clipPath>
+    <clipPath id="clip-ruby-center">
+      <use xlink:href="#piece-ruby-center" />
+    </clipPath>
+    <clipPath id="clip-ruby-inner-red">
+      <use xlink:href="#piece-ruby-inner-red" />
+    </clipPath>
+    <clipPath id="clip-ruby-heart">
+      <use xlink:href="#piece-ruby-heart" />
+    </clipPath>
+    <clipPath id="clip-ruby-spark">
+      <use xlink:href="#piece-ruby-spark" />
+    </clipPath>
+    <clipPath id="clip-ruby-near-vertex">
+      <use xlink:href="#piece-ruby-near-vertex" />
+    </clipPath>
+    <clipPath id="clip-ruby-lower-crown">
+      <use xlink:href="#piece-ruby-lower-crown" />
+    </clipPath>
+    <clipPath id="clip-ruby-low-facet">
+      <use xlink:href="#piece-ruby-low-facet" />
+    </clipPath>
+    <clipPath id="clip-ruby-outer-reflection">
+      <use xlink:href="#piece-ruby-outer-reflection" />
+    </clipPath>
+    <clipPath id="clip-grip-mid-gold">
+      <use xlink:href="#piece-grip-mid-gold" />
+    </clipPath>
+    <clipPath id="clip-grip-edge-light">
+      <use xlink:href="#piece-grip-edge-light" />
+    </clipPath>
+    <clipPath id="clip-collar-top">
+      <use xlink:href="#piece-collar-top" />
+    </clipPath>
+    <clipPath id="clip-collar-band">
+      <use xlink:href="#piece-collar-band" />
+    </clipPath>
+    <clipPath id="clip-collar-face">
+      <use xlink:href="#piece-collar-face" />
+    </clipPath>
+    <clipPath id="clip-collar-slope">
+      <use xlink:href="#piece-collar-slope" />
+    </clipPath>
+    <clipPath id="clip-nib-flank">
+      <use xlink:href="#piece-nib-flank" />
+    </clipPath>
+    <clipPath id="clip-nib-face">
+      <use xlink:href="#piece-nib-face" />
+    </clipPath>
+    <clipPath id="clip-nib-top">
+      <use xlink:href="#piece-nib-top" />
+    </clipPath>
+    <clipPath id="clip-nib-top-glint">
+      <use xlink:href="#piece-nib-top-glint" />
+    </clipPath>
+    <clipPath id="clip-nib-underbevel">
+      <use xlink:href="#piece-nib-underbevel" />
+    </clipPath>
+  </defs>
+  <g id="Silhouette">
+    <path d="M721 41 L606 42 L541 112 L537 150 L361 338 L355 355 L335 376 L303 414 L301 443 L295 456 L283 473 L254 499 L246 518 L237 531 L228 540 L132 611 L114 626 L68 744 L49 797 L45 815 L50 822 L58 822 L102 812 L172 774 L218 755 L260 740 L279 720 L301 675 L324 635 L338 620 L360 606 L374 580 L383 568 L415 555 L431 551 L460 547 L504 503 L519 491 L691 335 L736 320 L812 246 L816 119 L753 45 L748 41 Z" fill="#3e1704" id="piece-outline" />
+  </g>
+  <g id="Gold-bezel">
+    <path d="M554 145 L557 114 L612 56 L745 56 L803 126 L799 243 L731 311 L704 316 L715 296 L753 237 L755 149 L723 97 L643 96 Z" fill="url(#gold-bezel)" id="piece-gold-bezel" />
+    <path d="M554 145 L558 115 L612 57 L625 77 L620 81 L571 121 L565 133 Z" fill="url(#bezel-left-shadow)" id="piece-bezel-left-shadow" />
+    <path d="M558 116 L612 56 L624 76 L613 82 L571 114 L565 122 Z" fill="url(#bezel-left-bevel)" id="piece-bezel-left-bevel" />
+    <path d="M612 56 L745 56 L730 76 L625 78 Z" fill="url(#bezel-crown)" id="piece-bezel-crown" />
+    <g id="brush-bezel-crown" clip-path="url(#clip-bezel-crown)">
+      <ellipse cx="628" cy="58" rx="49.6" ry="21.3" transform="rotate(-59.7 628 58)" fill="url(#metal-light)" opacity="0.198" />
+      <ellipse cx="630" cy="58" rx="10.2" ry="2.4" transform="rotate(-55.7 630 58)" fill="url(#metal-light)" opacity="0.258" />
+      <ellipse cx="642" cy="66" rx="27.0" ry="11.4" transform="rotate(-54.0 642 66)" fill="url(#metal-shadow)" opacity="0.030" />
+      <ellipse cx="656" cy="68" rx="16.3" ry="8.1" transform="rotate(-42.4 656 68)" fill="url(#metal-shadow)" opacity="0.029" />
+      <ellipse cx="638" cy="58" rx="28.3" ry="3.0" transform="rotate(-52.5 638 58)" fill="url(#metal-shadow)" opacity="0.036" />
+      <ellipse cx="680" cy="62" rx="26.2" ry="4.1" transform="rotate(-54.8 680 62)" fill="url(#metal-light)" opacity="0.036" />
+      <ellipse cx="720" cy="68" rx="10.1" ry="1.3" transform="rotate(-46.7 720 68)" fill="url(#metal-light)" opacity="0.080" />
+      <ellipse cx="720" cy="66" rx="29.0" ry="2.2" transform="rotate(-60.0 720 66)" fill="url(#metal-shadow)" opacity="0.028" />
+    </g>
+    <path d="M614 57 L625 59 L629 71 L723 72 L740 59 L731 76 L625 77 Z" fill="url(#bezel-crown-glint)" id="piece-bezel-crown-glint" />
+    <path d="M744 57 L803 126 L780 140 L728 75 Z" fill="url(#bezel-top-right)" id="piece-bezel-top-right" />
+    <g id="brush-bezel-top-right" clip-path="url(#clip-bezel-top-right)">
+      <ellipse cx="734" cy="70" rx="20.0" ry="1.7" transform="rotate(-55.6 734 70)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="734" cy="74" rx="45.7" ry="3.3" transform="rotate(-60.7 734 74)" fill="url(#metal-light)" opacity="0.395" />
+      <ellipse cx="792" cy="126" rx="68.0" ry="16.2" transform="rotate(-59.5 792 126)" fill="url(#metal-light)" opacity="0.303" />
+      <ellipse cx="770" cy="114" rx="24.5" ry="22.1" transform="rotate(-43.0 770 114)" fill="url(#metal-shadow)" opacity="0.101" />
+      <ellipse cx="734" cy="70" rx="20.0" ry="1.7" transform="rotate(-55.6 734 70)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="740" cy="70" rx="14.2" ry="7.5" transform="rotate(-44.4 740 70)" fill="url(#metal-shadow)" opacity="0.155" />
+      <ellipse cx="750" cy="94" rx="20.8" ry="24.9" transform="rotate(-43.5 750 94)" fill="url(#metal-light)" opacity="0.077" />
+    </g>
+    <path d="M625 77 L730 75 L780 140 L775 236 L729 289 L705 315 L710 304 L756 232 L764 146 L722 85 L640 87 L566 140 L570 123 Z" fill="#4a0a03" id="piece-bezel-inner-rim" />
+    <path d="M782 140 L803 127 L798 242 L775 234 Z" fill="url(#bezel-right)" id="piece-bezel-right" />
+    <path d="M777 137 L783 138 L779 231 L797 241 L774 235 L736 277 L730 287 L731 278 L770 233 Z" fill="url(#bezel-inner-glint)" id="piece-bezel-inner-glint" />
+    <path d="M774 236 L798 243 L731 309 L705 315 L731 286 Z" fill="url(#bezel-low-facet)" id="piece-bezel-low-facet" />
+    <path d="M705 315 L729 283 L736 276 L732 293 L728 307 Z" fill="url(#bezel-low-shade)" id="piece-bezel-low-shade" />
+  </g>
+  <g id="Ruby">
+    <path d="M366 416 L377 342 L451 256 L566 135 L641 86 L726 86 L767 140 L761 230 L705 303 L513 480 L491 497 L447 494 L407 451 Z" fill="url(#ruby-body)" id="piece-ruby-body" />
+    <path d="M377 342 L454 256 L535 204 L589 190 L627 195 L542 346 L431 391 Z" fill="url(#ruby-cochineal)" id="piece-ruby-cochineal" />
+    <g id="brush-ruby-cochineal" clip-path="url(#clip-ruby-cochineal)">
+      <ellipse cx="530" cy="218" rx="63.1" ry="29.5" transform="rotate(-43.4 530 218)" fill="url(#stone-shadow)" opacity="0.360" />
+      <ellipse cx="446" cy="344" rx="36.4" ry="14.4" transform="rotate(-35.5 446 344)" fill="url(#stone-light)" opacity="0.223" />
+      <ellipse cx="400" cy="342" rx="61.4" ry="26.6" transform="rotate(-34.0 400 342)" fill="url(#stone-shadow)" opacity="0.061" />
+      <ellipse cx="408" cy="310" rx="73.4" ry="13.4" transform="rotate(-50.1 408 310)" fill="url(#stone-light)" opacity="0.097" />
+      <ellipse cx="456" cy="260" rx="45.1" ry="5.6" transform="rotate(-44.3 456 260)" fill="url(#stone-light)" opacity="0.087" />
+      <ellipse cx="430" cy="382" rx="29.5" ry="12.7" transform="rotate(-32.2 430 382)" fill="url(#stone-light)" opacity="0.315" />
+      <ellipse cx="442" cy="336" rx="50.5" ry="5.4" transform="rotate(-35.8 442 336)" fill="url(#stone-light)" opacity="0.108" />
+      <ellipse cx="460" cy="294" rx="34.0" ry="4.3" transform="rotate(-47.4 460 294)" fill="url(#stone-light)" opacity="0.106" />
+    </g>
+    <path d="M451 256 L554 146 L641 87 L645 87 L585 192 L519 220 Z" fill="url(#ruby-upper-wing)" id="piece-ruby-upper-wing" />
+    <g id="brush-ruby-upper-wing" clip-path="url(#clip-ruby-upper-wing)">
+      <ellipse cx="500" cy="206" rx="38.0" ry="8.0" transform="rotate(-44.8 500 206)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="478" cy="230" rx="37.9" ry="5.4" transform="rotate(-51.4 478 230)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="524" cy="180" rx="34.8" ry="2.7" transform="rotate(-39.7 524 180)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="566" cy="140" rx="66.2" ry="11.1" transform="rotate(-33.7 566 140)" fill="url(#stone-shadow)" opacity="0.347" />
+      <ellipse cx="578" cy="138" rx="83.3" ry="19.5" transform="rotate(-55.0 578 138)" fill="url(#stone-light)" opacity="0.253" />
+    </g>
+    <path d="M586 191 L643 87 L726 87 L720 185 L645 178 Z" fill="url(#ruby-table-shadow)" id="piece-ruby-table-shadow" />
+    <g id="brush-ruby-table-shadow" clip-path="url(#clip-ruby-table-shadow)">
+      <ellipse cx="688" cy="176" rx="24.8" ry="17.9" transform="rotate(-53.4 688 176)" fill="url(#crown-light)" opacity="0.175" />
+      <ellipse cx="672" cy="158" rx="32.3" ry="17.6" transform="rotate(-41.0 672 158)" fill="url(#stone-shadow)" opacity="0.069" />
+      <ellipse cx="714" cy="162" rx="23.5" ry="24.5" transform="rotate(-57.2 714 162)" fill="url(#stone-shadow)" opacity="0.060" />
+      <ellipse cx="668" cy="174" rx="38.0" ry="5.3" transform="rotate(-38.7 668 174)" fill="url(#crown-light)" opacity="0.092" />
+      <ellipse cx="680" cy="162" rx="9.6" ry="2.2" transform="rotate(-53.1 680 162)" fill="url(#stone-shadow)" opacity="0.145" />
+      <ellipse cx="694" cy="128" rx="51.5" ry="6.2" transform="rotate(-49.9 694 128)" fill="url(#stone-shadow)" opacity="0.053" />
+    </g>
+    <path d="M585 191 L644 87 L726 87 L720 99 L641 176 Z" fill="url(#ruby-table-light)" id="piece-ruby-table-light" />
+    <g id="brush-ruby-table-light" clip-path="url(#clip-ruby-table-light)">
+      <ellipse cx="644" cy="148" rx="49.3" ry="7.6" transform="rotate(-33.4 644 148)" fill="url(#stone-shadow)" opacity="0.089" />
+      <ellipse cx="712" cy="88" rx="47.4" ry="7.8" transform="rotate(-33.1 712 88)" fill="url(#stone-shadow)" opacity="0.117" />
+      <ellipse cx="692" cy="116" rx="55.9" ry="10.7" transform="rotate(-35.5 692 116)" fill="url(#crown-light)" opacity="0.460" />
+      <ellipse cx="624" cy="126" rx="24.9" ry="2.6" transform="rotate(-59.9 624 126)" fill="url(#crown-light)" opacity="0.424" />
+      <ellipse cx="644" cy="90" rx="80.3" ry="13.9" transform="rotate(-41.3 644 90)" fill="url(#crown-light)" opacity="0.177" />
+      <ellipse cx="618" cy="164" rx="44.3" ry="6.1" transform="rotate(-54.9 618 164)" fill="url(#stone-shadow)" opacity="0.042" />
+      <ellipse cx="658" cy="124" rx="48.0" ry="21.8" transform="rotate(-37.4 658 124)" fill="url(#crown-light)" opacity="0.095" />
+      <ellipse cx="660" cy="92" rx="34.4" ry="10.9" transform="rotate(-38.3 660 92)" fill="url(#stone-shadow)" opacity="0.037" />
+      <ellipse cx="694" cy="92" rx="57.3" ry="11.2" transform="rotate(-33.4 694 92)" fill="url(#stone-shadow)" opacity="0.028" />
+      <ellipse cx="610" cy="164" rx="14.5" ry="4.8" transform="rotate(-35.6 610 164)" fill="url(#stone-shadow)" opacity="0.060" />
+      <ellipse cx="662" cy="146" rx="29.4" ry="6.9" transform="rotate(-32.4 662 146)" fill="url(#stone-shadow)" opacity="0.032" />
+      <ellipse cx="610" cy="152" rx="89.7" ry="9.7" transform="rotate(-61.8 610 152)" fill="url(#crown-light)" opacity="0.091" />
+    </g>
+    <path d="M585 192 L592 186 L643 175 L717 182 L720 185 L645 179 Z" fill="url(#ruby-table-rim)" id="piece-ruby-table-rim" />
+    <path d="M721 185 L726 87 L766 141 L762 230 Z" fill="url(#ruby-right-crown)" id="piece-ruby-right-crown" />
+    <path d="M431 392 L475 315 L586 191 L643 177 L720 185 L680 239 L657 299 L600 327 L518 365 Z" fill="url(#ruby-center)" id="piece-ruby-center" />
+    <g id="brush-ruby-center" clip-path="url(#clip-ruby-center)">
+      <ellipse cx="668" cy="202" rx="72.8" ry="22.4" transform="rotate(-63.9 668 202)" fill="url(#stone-shadow)" opacity="0.272" />
+      <ellipse cx="578" cy="214" rx="70.0" ry="20.2" transform="rotate(-64.6 578 214)" fill="url(#stone-light)" opacity="0.061" />
+      <ellipse cx="698" cy="186" rx="62.0" ry="18.3" transform="rotate(-54.1 698 186)" fill="url(#stone-light)" opacity="0.087" />
+      <ellipse cx="606" cy="222" rx="28.8" ry="21.4" transform="rotate(-61.8 606 222)" fill="url(#stone-shadow)" opacity="0.124" />
+      <ellipse cx="570" cy="214" rx="13.6" ry="2.9" transform="rotate(-56.4 570 214)" fill="url(#stone-light)" opacity="0.228" />
+      <ellipse cx="590" cy="248" rx="33.2" ry="11.0" transform="rotate(-44.1 590 248)" fill="url(#stone-shadow)" opacity="0.111" />
+      <ellipse cx="558" cy="284" rx="56.4" ry="22.7" transform="rotate(-41.8 558 284)" fill="url(#stone-light)" opacity="0.046" />
+      <ellipse cx="676" cy="188" rx="23.6" ry="4.9" transform="rotate(-57.5 676 188)" fill="url(#stone-shadow)" opacity="0.273" />
+      <ellipse cx="554" cy="248" rx="76.7" ry="25.5" transform="rotate(-36.2 554 248)" fill="url(#stone-shadow)" opacity="0.039" />
+      <ellipse cx="588" cy="242" rx="35.9" ry="13.2" transform="rotate(-37.4 588 242)" fill="url(#stone-light)" opacity="0.038" />
+      <ellipse cx="602" cy="202" rx="28.2" ry="17.4" transform="rotate(-50.9 602 202)" fill="url(#stone-shadow)" opacity="0.095" />
+      <ellipse cx="632" cy="254" rx="86.5" ry="19.9" transform="rotate(-35.9 632 254)" fill="url(#stone-shadow)" opacity="0.040" />
+      <ellipse cx="638" cy="214" rx="20.8" ry="15.4" transform="rotate(-48.9 638 214)" fill="url(#stone-light)" opacity="0.036" />
+      <ellipse cx="520" cy="274" rx="37.9" ry="7.1" transform="rotate(-53.1 520 274)" fill="url(#stone-shadow)" opacity="0.074" />
+      <ellipse cx="580" cy="258" rx="17.3" ry="3.0" transform="rotate(-39.9 580 258)" fill="url(#stone-shadow)" opacity="0.124" />
+      <ellipse cx="658" cy="228" rx="43.1" ry="4.4" transform="rotate(-62.9 658 228)" fill="url(#stone-shadow)" opacity="0.090" />
+    </g>
+    <path d="M487 365 L539 275 L558 291 L574 313 L597 295 L658 243 L685 187 L671 253 L656 300 L600 327 L524 360 L435 390 Z" fill="url(#ruby-inner-red)" id="piece-ruby-inner-red" />
+    <g id="brush-ruby-inner-red" clip-path="url(#clip-ruby-inner-red)">
+      <ellipse cx="660" cy="244" rx="79.8" ry="15.0" transform="rotate(-41.0 660 244)" fill="url(#stone-shadow)" opacity="0.408" />
+      <ellipse cx="570" cy="312" rx="61.7" ry="23.8" transform="rotate(-38.2 570 312)" fill="url(#stone-shadow)" opacity="0.141" />
+      <ellipse cx="676" cy="210" rx="72.1" ry="15.0" transform="rotate(-61.5 676 210)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="596" cy="318" rx="80.1" ry="14.7" transform="rotate(-50.9 596 318)" fill="url(#stone-shadow)" opacity="0.083" />
+      <ellipse cx="498" cy="354" rx="83.5" ry="23.9" transform="rotate(-40.7 498 354)" fill="url(#stone-light)" opacity="0.075" />
+      <ellipse cx="536" cy="336" rx="85.9" ry="11.2" transform="rotate(-48.0 536 336)" fill="url(#stone-light)" opacity="0.050" />
+      <ellipse cx="526" cy="324" rx="31.9" ry="7.7" transform="rotate(-38.8 526 324)" fill="url(#stone-shadow)" opacity="0.132" />
+      <ellipse cx="566" cy="318" rx="34.8" ry="5.4" transform="rotate(-53.4 566 318)" fill="url(#stone-shadow)" opacity="0.111" />
+      <ellipse cx="612" cy="312" rx="26.0" ry="16.2" transform="rotate(-50.3 612 312)" fill="url(#stone-shadow)" opacity="0.052" />
+    </g>
+    <path d="M434 389 L483 315 L539 275 L529 307 L521 330 L490 355 Z" fill="url(#ruby-heart)" id="piece-ruby-heart" />
+    <g id="brush-ruby-heart" clip-path="url(#clip-ruby-heart)">
+      <ellipse cx="452" cy="364" rx="74.3" ry="13.9" transform="rotate(-35.1 452 364)" fill="url(#stone-shadow)" opacity="0.123" />
+      <ellipse cx="472" cy="358" rx="63.2" ry="11.0" transform="rotate(-41.0 472 358)" fill="url(#stone-light)" opacity="0.063" />
+      <ellipse cx="492" cy="342" rx="44.7" ry="8.2" transform="rotate(-33.6 492 342)" fill="url(#stone-shadow)" opacity="0.056" />
+      <ellipse cx="526" cy="294" rx="22.7" ry="23.9" transform="rotate(-50.0 526 294)" fill="url(#stone-shadow)" opacity="0.058" />
+      <ellipse cx="476" cy="358" rx="23.8" ry="4.2" transform="rotate(-37.6 476 358)" fill="url(#stone-light)" opacity="0.075" />
+      <ellipse cx="450" cy="370" rx="30.8" ry="4.5" transform="rotate(-55.2 450 370)" fill="url(#stone-shadow)" opacity="0.044" />
+    </g>
+    <path d="M431 392 L463 337 L499 253 L546 218 L586 192 L534 254 L475 326 Z" fill="url(#ruby-spark)" id="piece-ruby-spark" />
+    <g id="brush-ruby-spark" clip-path="url(#clip-ruby-spark)">
+      <ellipse cx="476" cy="316" rx="59.3" ry="9.9" transform="rotate(-41.6 476 316)" fill="url(#crown-light)" opacity="0.460" />
+      <ellipse cx="526" cy="240" rx="44.4" ry="6.5" transform="rotate(-54.1 526 240)" fill="url(#crown-light)" opacity="0.147" />
+      <ellipse cx="526" cy="250" rx="30.0" ry="3.4" transform="rotate(-65.0 526 250)" fill="url(#stone-shadow)" opacity="0.079" />
+      <ellipse cx="506" cy="250" rx="55.5" ry="10.0" transform="rotate(-57.2 506 250)" fill="url(#stone-shadow)" opacity="0.036" />
+      <ellipse cx="488" cy="300" rx="39.3" ry="14.1" transform="rotate(-43.4 488 300)" fill="url(#crown-light)" opacity="0.158" />
+      <ellipse cx="514" cy="266" rx="21.1" ry="2.3" transform="rotate(-53.7 514 266)" fill="url(#crown-light)" opacity="0.214" />
+      <ellipse cx="492" cy="282" rx="36.2" ry="3.6" transform="rotate(-49.7 492 282)" fill="url(#stone-shadow)" opacity="0.038" />
+    </g>
+    <path d="M377 342 L431 391 L409 447 L367 416 Z" fill="url(#ruby-near-vertex)" id="piece-ruby-near-vertex" />
+    <g id="brush-ruby-near-vertex" clip-path="url(#clip-ruby-near-vertex)">
+      <ellipse cx="424" cy="390" rx="20.6" ry="24.3" transform="rotate(-41.6 424 390)" fill="url(#stone-shadow)" opacity="0.154" />
+      <ellipse cx="396" cy="366" rx="36.5" ry="24.1" transform="rotate(-52.5 396 366)" fill="url(#stone-shadow)" opacity="0.153" />
+      <ellipse cx="376" cy="414" rx="27.4" ry="18.5" transform="rotate(-34.4 376 414)" fill="url(#stone-shadow)" opacity="0.140" />
+      <ellipse cx="414" cy="404" rx="43.1" ry="5.6" transform="rotate(-40.4 414 404)" fill="url(#stone-light)" opacity="0.117" />
+    </g>
+    <path d="M431 392 L523 361 L600 327 L656 298 L705 301 L639 358 L543 445 L489 460 L448 490 L409 448 Z" fill="url(#ruby-lower-crown)" id="piece-ruby-lower-crown" />
+    <g id="brush-ruby-lower-crown" clip-path="url(#clip-ruby-lower-crown)">
+      <ellipse cx="572" cy="404" rx="36.1" ry="5.1" transform="rotate(-32.3 572 404)" fill="url(#stone-light)" opacity="0.323" />
+      <ellipse cx="620" cy="366" rx="26.2" ry="6.1" transform="rotate(-41.7 620 366)" fill="url(#stone-light)" opacity="0.306" />
+      <ellipse cx="600" cy="382" rx="15.9" ry="2.7" transform="rotate(-45.2 600 382)" fill="url(#stone-light)" opacity="0.460" />
+      <ellipse cx="578" cy="392" rx="88.0" ry="9.7" transform="rotate(-41.3 578 392)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="550" cy="424" rx="26.0" ry="2.5" transform="rotate(-58.1 550 424)" fill="url(#stone-light)" opacity="0.293" />
+    </g>
+    <path d="M492 460 L545 434 L636 365 L702 305 L684 331 L513 478 L448 490 Z" fill="url(#ruby-lower-flash)" id="piece-ruby-lower-flash" />
+    <path d="M489 460 L512 478 L451 490 Z" fill="url(#ruby-low-right)" id="piece-ruby-low-right" />
+    <path d="M447 490 L512 477 L493 495 L448 497 Z" fill="#4b0807" id="piece-ruby-deep-edge" />
+    <path d="M432 392 L501 370 L544 355 L488 459 L448 489 L407 447 Z" fill="url(#ruby-low-facet)" id="piece-ruby-low-facet" />
+    <g id="brush-ruby-low-facet" clip-path="url(#clip-ruby-low-facet)">
+      <ellipse cx="510" cy="408" rx="70.6" ry="28.7" transform="rotate(-46.8 510 408)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="436" cy="406" rx="21.6" ry="29.2" transform="rotate(-45.3 436 406)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="488" cy="436" rx="34.3" ry="18.6" transform="rotate(-42.6 488 436)" fill="url(#stone-light)" opacity="0.040" />
+      <ellipse cx="478" cy="386" rx="27.9" ry="8.1" transform="rotate(-61.2 478 386)" fill="url(#stone-light)" opacity="0.039" />
+      <ellipse cx="518" cy="390" rx="41.6" ry="6.8" transform="rotate(-45.3 518 390)" fill="url(#stone-shadow)" opacity="0.329" />
+      <ellipse cx="436" cy="406" rx="21.6" ry="29.2" transform="rotate(-45.3 436 406)" fill="url(#stone-shadow)" opacity="0.303" />
+    </g>
+    <path d="M657 298 L671 225 L720 185 L761 229 L705 302 Z" fill="url(#ruby-outer-tip)" id="piece-ruby-outer-tip" />
+    <path d="M659 276 L681 267 L696 253 L735 200 L761 230 L705 302 L657 298 Z" fill="url(#ruby-outer-reflection)" id="piece-ruby-outer-reflection" />
+    <g id="brush-ruby-outer-reflection" clip-path="url(#clip-ruby-outer-reflection)">
+      <ellipse cx="690" cy="262" rx="41.0" ry="25.1" transform="rotate(-45.5 690 262)" fill="url(#stone-shadow)" opacity="0.460" />
+      <ellipse cx="712" cy="264" rx="52.8" ry="11.7" transform="rotate(-53.1 712 264)" fill="url(#stone-light)" opacity="0.085" />
+      <ellipse cx="736" cy="252" rx="80.2" ry="15.1" transform="rotate(-56.8 736 252)" fill="url(#stone-shadow)" opacity="0.270" />
+    </g>
+  </g>
+  <g id="Gold-grip">
+    <path d="M255 527 Q261 515 265 506 L300 478 Q316 474 319 478 Q350 477 381 509 L398 537 L387 552 L372 565 L352 596 L337 605 Q338 583 311 557 Q286 531 255 529 Z" fill="url(#gold-grip)" id="piece-gold-grip" />
+    <path d="M354 498 Q386 523 387 548 Q370 561 351 597 L338 605 Q342 577 334 560 Z" fill="url(#grip-side-shadow)" id="piece-grip-side-shadow" />
+    <path d="M279 516 L303 480 Q319 479 334 489 L352 500 L341 562 Q326 546 300 530 Z" fill="url(#grip-mid-gold)" id="piece-grip-mid-gold" />
+    <g id="brush-grip-mid-gold" clip-path="url(#clip-grip-mid-gold)">
+      <ellipse cx="334" cy="532" rx="26.5" ry="2.5" transform="rotate(-56.9 334 532)" fill="url(#metal-light)" opacity="0.157" />
+      <ellipse cx="332" cy="502" rx="62.4" ry="22.1" transform="rotate(-44.7 332 502)" fill="url(#metal-shadow)" opacity="0.047" />
+      <ellipse cx="338" cy="554" rx="76.8" ry="10.6" transform="rotate(-56.9 338 554)" fill="url(#metal-shadow)" opacity="0.115" />
+      <ellipse cx="306" cy="530" rx="13.5" ry="3.7" transform="rotate(-46.3 306 530)" fill="url(#metal-light)" opacity="0.219" />
+      <ellipse cx="338" cy="522" rx="22.2" ry="5.5" transform="rotate(-46.0 338 522)" fill="url(#metal-light)" opacity="0.065" />
+      <ellipse cx="314" cy="534" rx="21.9" ry="8.1" transform="rotate(-52.5 314 534)" fill="url(#metal-light)" opacity="0.072" />
+      <ellipse cx="314" cy="518" rx="22.0" ry="5.9" transform="rotate(-55.9 314 518)" fill="url(#metal-shadow)" opacity="0.051" />
+      <ellipse cx="334" cy="538" rx="9.3" ry="1.5" transform="rotate(-56.6 334 538)" fill="url(#metal-light)" opacity="0.121" />
+      <ellipse cx="342" cy="504" rx="45.1" ry="5.0" transform="rotate(-45.4 342 504)" fill="url(#metal-shadow)" opacity="0.048" />
+    </g>
+    <path d="M265 505 L300 477 Q311 475 331 487 L300 529 Q281 519 260 517 Z" fill="url(#grip-edge-light)" id="piece-grip-edge-light" />
+    <g id="brush-grip-edge-light" clip-path="url(#clip-grip-edge-light)">
+      <ellipse cx="312" cy="488" rx="51.4" ry="5.9" transform="rotate(-58.8 312 488)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="278" cy="514" rx="85.7" ry="10.3" transform="rotate(-44.5 278 514)" fill="url(#metal-shadow)" opacity="0.143" />
+      <ellipse cx="306" cy="494" rx="41.1" ry="6.0" transform="rotate(-49.4 306 494)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="272" cy="504" rx="46.4" ry="14.6" transform="rotate(-58.6 272 504)" fill="url(#metal-light)" opacity="0.199" />
+      <ellipse cx="292" cy="502" rx="23.3" ry="1.7" transform="rotate(-41.3 292 502)" fill="url(#metal-shadow)" opacity="0.209" />
+      <ellipse cx="320" cy="486" rx="25.7" ry="2.6" transform="rotate(-40.4 320 486)" fill="url(#metal-shadow)" opacity="0.145" />
+      <ellipse cx="304" cy="494" rx="24.8" ry="1.6" transform="rotate(-45.4 304 494)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="304" cy="478" rx="21.9" ry="6.9" transform="rotate(-48.9 304 478)" fill="url(#metal-shadow)" opacity="0.176" />
+    </g>
+    <path d="M258 518 Q281 514 310 538 Q334 557 352 594 L338 605 Q340 587 321 566 Q293 535 254 528 Z" fill="url(#grip-band)" id="piece-grip-band" />
+  </g>
+  <g id="Gold-collar">
+    <path d="M303 474 Q312 461 315 449 L319 418 L359 371 L362 418 Q409 449 449 495 L493 497 L456 534 Q421 537 387 551 Q392 533 367 506 Q342 478 321 474 Z" fill="url(#collar)" id="piece-collar" />
+    <path d="M319 418 L359 372 L362 417 L350 427 L317 464 L308 463 Q315 454 319 418 Z" fill="url(#collar-top)" id="piece-collar-top" />
+    <g id="brush-collar-top" clip-path="url(#clip-collar-top)">
+      <ellipse cx="340" cy="416" rx="26.3" ry="11.6" transform="rotate(-58.4 340 416)" fill="url(#metal-shadow)" opacity="0.340" />
+      <ellipse cx="318" cy="446" rx="49.3" ry="30.0" transform="rotate(-48.5 318 446)" fill="url(#metal-light)" opacity="0.136" />
+      <ellipse cx="356" cy="398" rx="18.1" ry="7.2" transform="rotate(-61.0 356 398)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="356" cy="380" rx="13.6" ry="6.8" transform="rotate(-39.9 356 380)" fill="url(#metal-light)" opacity="0.406" />
+      <ellipse cx="336" cy="432" rx="21.3" ry="6.2" transform="rotate(-56.9 336 432)" fill="url(#metal-shadow)" opacity="0.260" />
+      <ellipse cx="338" cy="398" rx="26.3" ry="11.6" transform="rotate(-51.4 338 398)" fill="url(#metal-shadow)" opacity="0.181" />
+      <ellipse cx="356" cy="388" rx="17.0" ry="5.9" transform="rotate(-54.9 356 388)" fill="url(#metal-light)" opacity="0.232" />
+    </g>
+    <path d="M350 424 L360 416 Q405 446 448 495 L492 497 L480 508 L435 511 Q394 458 349 429 Z" fill="url(#collar-band)" id="piece-collar-band" />
+    <g id="brush-collar-band" clip-path="url(#clip-collar-band)">
+      <ellipse cx="450" cy="500" rx="77.9" ry="9.9" transform="rotate(-49.2 450 500)" fill="url(#metal-light)" opacity="0.309" />
+      <ellipse cx="476" cy="504" rx="31.8" ry="10.5" transform="rotate(-60.3 476 504)" fill="url(#metal-shadow)" opacity="0.354" />
+      <ellipse cx="368" cy="426" rx="46.7" ry="4.6" transform="rotate(-39.2 368 426)" fill="url(#metal-shadow)" opacity="0.216" />
+      <ellipse cx="438" cy="496" rx="33.7" ry="9.8" transform="rotate(-62.0 438 496)" fill="url(#metal-shadow)" opacity="0.245" />
+      <ellipse cx="390" cy="448" rx="28.8" ry="5.6" transform="rotate(-42.1 390 448)" fill="url(#metal-shadow)" opacity="0.176" />
+      <ellipse cx="360" cy="428" rx="33.5" ry="4.5" transform="rotate(-53.7 360 428)" fill="url(#metal-shadow)" opacity="0.151" />
+    </g>
+    <path d="M308 463 L325 463 L351 428 Q374 440 395 461 L368 487 Q341 464 322 464 Z" fill="url(#collar-face)" id="piece-collar-face" />
+    <g id="brush-collar-face" clip-path="url(#clip-collar-face)">
+      <ellipse cx="358" cy="458" rx="37.6" ry="9.7" transform="rotate(-57.7 358 458)" fill="url(#metal-light)" opacity="0.160" />
+      <ellipse cx="344" cy="454" rx="51.8" ry="13.3" transform="rotate(-58.1 344 454)" fill="url(#metal-shadow)" opacity="0.091" />
+      <ellipse cx="386" cy="460" rx="87.5" ry="22.0" transform="rotate(-60.5 386 460)" fill="url(#metal-shadow)" opacity="0.055" />
+      <ellipse cx="350" cy="456" rx="34.1" ry="2.8" transform="rotate(-44.7 350 456)" fill="url(#metal-shadow)" opacity="0.067" />
+      <ellipse cx="378" cy="460" rx="16.6" ry="5.1" transform="rotate(-49.7 378 460)" fill="url(#metal-shadow)" opacity="0.054" />
+      <ellipse cx="362" cy="466" rx="22.7" ry="9.7" transform="rotate(-60.2 362 466)" fill="url(#metal-light)" opacity="0.056" />
+      <ellipse cx="352" cy="460" rx="8.8" ry="2.9" transform="rotate(-50.1 352 460)" fill="url(#metal-light)" opacity="0.131" />
+      <ellipse cx="364" cy="476" rx="30.9" ry="5.9" transform="rotate(-40.9 364 476)" fill="url(#metal-light)" opacity="0.055" />
+      <ellipse cx="358" cy="448" rx="34.0" ry="1.4" transform="rotate(-56.0 358 448)" fill="url(#metal-shadow)" opacity="0.049" />
+    </g>
+    <path d="M368 487 L395 461 Q420 482 436 509 L400 535 Q392 510 368 487 Z" fill="url(#collar-slope)" id="piece-collar-slope" />
+    <g id="brush-collar-slope" clip-path="url(#clip-collar-slope)">
+      <ellipse cx="414" cy="484" rx="20.0" ry="13.7" transform="rotate(-44.0 414 484)" fill="url(#metal-light)" opacity="0.042" />
+      <ellipse cx="402" cy="472" rx="30.6" ry="21.2" transform="rotate(-48.2 402 472)" fill="url(#metal-shadow)" opacity="0.265" />
+      <ellipse cx="422" cy="494" rx="23.6" ry="1.2" transform="rotate(-53.0 422 494)" fill="url(#metal-light)" opacity="0.080" />
+      <ellipse cx="382" cy="478" rx="25.4" ry="2.4" transform="rotate(-41.0 382 478)" fill="url(#metal-light)" opacity="0.032" />
+      <ellipse cx="412" cy="486" rx="14.0" ry="1.8" transform="rotate(-41.3 412 486)" fill="url(#metal-light)" opacity="0.049" />
+    </g>
+    <path d="M306 462 L324 460 Q344 459 370 487 Q394 506 400 534 L436 510 L480 507 L456 534 Q428 534 388 551 Q387 524 365 502 Q342 480 317 475 L300 474 Z" fill="url(#collar-lip)" id="piece-collar-lip" />
+    <path d="M352 379 L350 421 L360 416 L368 422 L354 429 L392 457 L396 462 L350 430 L326 463 L322 463 L347 424 Z" fill="url(#collar-spark)" id="piece-collar-spark" />
+    <path d="M349 427 Q375 439 396 462 Q375 443 349 430Z" fill="#fff0a9" opacity="0.8" />
+    <path d="M322 463 Q334 449 347 430 Q338 451 325 463Z" fill="#ffe8a0" opacity="0.7" />
+  </g>
+  <g id="Gold-nib">
+    <path d="M58 807 L126 633 L251 534 Q270 529 297 547 Q325 564 332 599 L306 637 L270 714 L257 731 L137 784 L98 803 Z" fill="url(#nib)" id="piece-nib" />
+    <path d="M94 799 L203 718 L270 660 L297 554 Q326 567 333 599 Q308 623 269 716 L257 731 L133 784 Z" fill="url(#nib-flank)" id="piece-nib-flank" />
+    <g id="brush-nib-flank" clip-path="url(#clip-nib-flank)">
+      <ellipse cx="314" cy="572" rx="52.9" ry="18.1" transform="rotate(-51.3 314 572)" fill="url(#metal-shadow)" opacity="0.460" />
+      <ellipse cx="286" cy="634" rx="81.7" ry="11.2" transform="rotate(-58.9 286 634)" fill="url(#metal-light)" opacity="0.176" />
+      <ellipse cx="316" cy="578" rx="34.5" ry="22.2" transform="rotate(-54.8 316 578)" fill="url(#metal-shadow)" opacity="0.460" />
+      <ellipse cx="224" cy="740" rx="89.8" ry="19.8" transform="rotate(-42.5 224 740)" fill="url(#metal-shadow)" opacity="0.460" />
+      <ellipse cx="308" cy="564" rx="30.9" ry="18.9" transform="rotate(-58.3 308 564)" fill="url(#metal-shadow)" opacity="0.460" />
+      <ellipse cx="224" cy="740" rx="89.8" ry="19.8" transform="rotate(-42.5 224 740)" fill="url(#metal-shadow)" opacity="0.460" />
+      <ellipse cx="290" cy="598" rx="65.7" ry="20.8" transform="rotate(-59.4 290 598)" fill="url(#metal-light)" opacity="0.066" />
+      <ellipse cx="304" cy="562" rx="20.5" ry="22.8" transform="rotate(-52.1 304 562)" fill="url(#metal-shadow)" opacity="0.460" />
+    </g>
+    <path d="M58 807 L125 634 L251 536 Q273 535 298 553 L268 661 Q269 670 265 682 L258 716 L94 799 L178 683 Q177 678 174 682 L78 802 Z" fill="url(#nib-face)" id="piece-nib-face" />
+    <g id="brush-nib-face" clip-path="url(#clip-nib-face)">
+      <ellipse cx="238" cy="704" rx="63.9" ry="23.8" transform="rotate(-59.9 238 704)" fill="url(#metal-light)" opacity="0.413" />
+      <ellipse cx="204" cy="672" rx="70.7" ry="20.9" transform="rotate(-55.0 204 672)" fill="url(#metal-shadow)" opacity="0.185" />
+      <ellipse cx="110" cy="676" rx="83.3" ry="29.8" transform="rotate(-58.0 110 676)" fill="url(#metal-light)" opacity="0.142" />
+      <ellipse cx="164" cy="712" rx="63.5" ry="28.3" transform="rotate(-60.6 164 712)" fill="url(#metal-shadow)" opacity="0.115" />
+      <ellipse cx="114" cy="746" rx="71.9" ry="25.2" transform="rotate(-60.5 114 746)" fill="url(#metal-light)" opacity="0.259" />
+      <ellipse cx="240" cy="664" rx="84.0" ry="29.9" transform="rotate(-43.3 240 664)" fill="url(#metal-shadow)" opacity="0.097" />
+      <ellipse cx="128" cy="640" rx="37.8" ry="2.3" transform="rotate(-48.0 128 640)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="242" cy="708" rx="25.5" ry="11.8" transform="rotate(-50.7 242 708)" fill="url(#metal-light)" opacity="0.383" />
+      <ellipse cx="170" cy="646" rx="27.7" ry="12.7" transform="rotate(-41.6 170 646)" fill="url(#metal-shadow)" opacity="0.167" />
+      <ellipse cx="80" cy="790" rx="27.9" ry="7.5" transform="rotate(-54.8 80 790)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="120" cy="652" rx="27.8" ry="5.3" transform="rotate(-41.5 120 652)" fill="url(#metal-light)" opacity="0.208" />
+      <ellipse cx="212" cy="720" rx="53.7" ry="7.8" transform="rotate(-52.0 212 720)" fill="url(#metal-light)" opacity="0.213" />
+      <ellipse cx="136" cy="694" rx="83.5" ry="21.9" transform="rotate(-47.7 136 694)" fill="url(#metal-light)" opacity="0.056" />
+      <ellipse cx="226" cy="690" rx="57.0" ry="17.7" transform="rotate(-48.1 226 690)" fill="url(#metal-shadow)" opacity="0.052" />
+      <ellipse cx="138" cy="648" rx="53.1" ry="7.3" transform="rotate(-56.8 138 648)" fill="url(#metal-shadow)" opacity="0.129" />
+      <ellipse cx="212" cy="680" rx="37.4" ry="2.2" transform="rotate(-50.6 212 680)" fill="url(#metal-light)" opacity="0.231" />
+      <ellipse cx="176" cy="732" rx="54.8" ry="10.0" transform="rotate(-50.1 176 732)" fill="url(#metal-shadow)" opacity="0.055" />
+      <ellipse cx="196" cy="680" rx="29.2" ry="10.7" transform="rotate(-54.3 196 680)" fill="url(#metal-light)" opacity="0.085" />
+      <ellipse cx="212" cy="640" rx="44.7" ry="8.1" transform="rotate(-56.1 212 640)" fill="url(#metal-shadow)" opacity="0.111" />
+      <ellipse cx="130" cy="648" rx="16.5" ry="6.6" transform="rotate(-49.0 130 648)" fill="url(#metal-shadow)" opacity="0.148" />
+      <ellipse cx="124" cy="676" rx="42.9" ry="3.7" transform="rotate(-50.9 124 676)" fill="url(#metal-shadow)" opacity="0.100" />
+      <ellipse cx="106" cy="734" rx="19.6" ry="4.4" transform="rotate(-45.5 106 734)" fill="url(#metal-light)" opacity="0.192" />
+      <ellipse cx="204" cy="700" rx="41.5" ry="6.1" transform="rotate(-48.9 204 700)" fill="url(#metal-shadow)" opacity="0.055" />
+      <ellipse cx="224" cy="672" rx="44.2" ry="13.8" transform="rotate(-42.8 224 672)" fill="url(#metal-light)" opacity="0.045" />
+      <ellipse cx="200" cy="640" rx="25.2" ry="2.9" transform="rotate(-39.6 200 640)" fill="url(#metal-shadow)" opacity="0.171" />
+      <ellipse cx="204" cy="722" rx="18.7" ry="5.8" transform="rotate(-39.1 204 722)" fill="url(#metal-light)" opacity="0.158" />
+      <ellipse cx="256" cy="694" rx="47.1" ry="6.5" transform="rotate(-52.9 256 694)" fill="url(#metal-light)" opacity="0.116" />
+      <ellipse cx="100" cy="722" rx="21.6" ry="2.7" transform="rotate(-49.9 100 722)" fill="url(#metal-shadow)" opacity="0.087" />
+      <ellipse cx="142" cy="712" rx="21.6" ry="4.1" transform="rotate(-45.1 142 712)" fill="url(#metal-light)" opacity="0.133" />
+    </g>
+    <path d="M126 635 L251 537 Q272 537 298 553 L269 657 Q265 675 259 663 Q236 642 190 630 L163 628 Z" fill="url(#nib-top)" id="piece-nib-top" />
+    <g id="brush-nib-top" clip-path="url(#clip-nib-top)">
+      <ellipse cx="188" cy="614" rx="55.1" ry="14.4" transform="rotate(-53.9 188 614)" fill="url(#metal-light)" opacity="0.411" />
+      <ellipse cx="284" cy="554" rx="23.2" ry="21.5" transform="rotate(-44.4 284 554)" fill="url(#metal-shadow)" opacity="0.265" />
+      <ellipse cx="188" cy="610" rx="30.1" ry="3.7" transform="rotate(-55.7 188 610)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="204" cy="598" rx="51.3" ry="6.2" transform="rotate(-49.1 204 598)" fill="url(#metal-shadow)" opacity="0.148" />
+      <ellipse cx="266" cy="646" rx="79.5" ry="28.7" transform="rotate(-61.9 266 646)" fill="url(#metal-light)" opacity="0.305" />
+      <ellipse cx="240" cy="620" rx="47.3" ry="26.4" transform="rotate(-50.1 240 620)" fill="url(#metal-shadow)" opacity="0.056" />
+      <ellipse cx="194" cy="604" rx="30.1" ry="2.2" transform="rotate(-61.4 194 604)" fill="url(#metal-light)" opacity="0.426" />
+      <ellipse cx="218" cy="574" rx="25.1" ry="12.8" transform="rotate(-48.0 218 574)" fill="url(#metal-light)" opacity="0.160" />
+      <ellipse cx="252" cy="578" rx="40.5" ry="12.8" transform="rotate(-39.5 252 578)" fill="url(#metal-light)" opacity="0.088" />
+      <ellipse cx="292" cy="562" rx="36.6" ry="10.8" transform="rotate(-59.0 292 562)" fill="url(#metal-shadow)" opacity="0.137" />
+      <ellipse cx="228" cy="580" rx="30.9" ry="7.8" transform="rotate(-57.7 228 580)" fill="url(#metal-shadow)" opacity="0.103" />
+      <ellipse cx="278" cy="564" rx="29.8" ry="5.8" transform="rotate(-61.3 278 564)" fill="url(#metal-light)" opacity="0.126" />
+      <ellipse cx="224" cy="572" rx="26.2" ry="4.5" transform="rotate(-43.4 224 572)" fill="url(#metal-shadow)" opacity="0.133" />
+      <ellipse cx="254" cy="636" rx="24.5" ry="4.1" transform="rotate(-55.4 254 636)" fill="url(#metal-light)" opacity="0.421" />
+      <ellipse cx="260" cy="646" rx="90.0" ry="11.4" transform="rotate(-45.0 260 646)" fill="url(#metal-shadow)" opacity="0.036" />
+      <ellipse cx="266" cy="640" rx="27.5" ry="1.4" transform="rotate(-56.0 266 640)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="188" cy="610" rx="30.1" ry="3.7" transform="rotate(-55.7 188 610)" fill="url(#metal-light)" opacity="0.188" />
+      <ellipse cx="184" cy="618" rx="28.6" ry="5.3" transform="rotate(-45.2 184 618)" fill="url(#metal-shadow)" opacity="0.071" />
+      <ellipse cx="206" cy="628" rx="17.6" ry="3.7" transform="rotate(-40.5 206 628)" fill="url(#metal-light)" opacity="0.335" />
+      <ellipse cx="218" cy="574" rx="25.1" ry="12.8" transform="rotate(-48.0 218 574)" fill="url(#metal-light)" opacity="0.081" />
+      <ellipse cx="214" cy="592" rx="23.3" ry="15.3" transform="rotate(-50.2 214 592)" fill="url(#metal-shadow)" opacity="0.044" />
+      <ellipse cx="286" cy="550" rx="12.9" ry="2.1" transform="rotate(-57.8 286 550)" fill="url(#metal-shadow)" opacity="0.297" />
+      <ellipse cx="226" cy="596" rx="19.3" ry="2.6" transform="rotate(-46.9 226 596)" fill="url(#metal-light)" opacity="0.166" />
+      <ellipse cx="280" cy="596" rx="22.5" ry="25.6" transform="rotate(-46.1 280 596)" fill="url(#metal-light)" opacity="0.059" />
+    </g>
+    <path d="M126 633 L250 538 L208 581 L174 623 L164 628 L126 639 Z" fill="url(#nib-top-glint)" id="piece-nib-top-glint" />
+    <g id="brush-nib-top-glint" clip-path="url(#clip-nib-top-glint)">
+      <ellipse cx="186" cy="590" rx="40.9" ry="6.1" transform="rotate(-45.7 186 590)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="186" cy="590" rx="40.9" ry="6.1" transform="rotate(-45.7 186 590)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="182" cy="598" rx="34.2" ry="5.7" transform="rotate(-41.7 182 598)" fill="url(#metal-shadow)" opacity="0.049" />
+      <ellipse cx="202" cy="582" rx="32.1" ry="2.9" transform="rotate(-41.5 202 582)" fill="url(#metal-shadow)" opacity="0.068" />
+      <ellipse cx="186" cy="590" rx="40.9" ry="6.1" transform="rotate(-45.7 186 590)" fill="url(#metal-light)" opacity="0.331" />
+      <ellipse cx="208" cy="572" rx="21.1" ry="5.0" transform="rotate(-44.3 208 572)" fill="url(#metal-light)" opacity="0.257" />
+      <ellipse cx="184" cy="590" rx="31.6" ry="1.6" transform="rotate(-61.4 184 590)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="186" cy="598" rx="15.9" ry="1.6" transform="rotate(-42.1 186 598)" fill="url(#metal-shadow)" opacity="0.041" />
+    </g>
+    <path d="M94 798 L134 762 L257 706 L267 673 L260 718 L136 781 Z" fill="url(#nib-underbevel)" id="piece-nib-underbevel" />
+    <g id="brush-nib-underbevel" clip-path="url(#clip-nib-underbevel)">
+      <ellipse cx="118" cy="780" rx="42.7" ry="6.4" transform="rotate(-46.9 118 780)" fill="url(#metal-light)" opacity="0.460" />
+      <ellipse cx="134" cy="764" rx="50.3" ry="12.6" transform="rotate(-43.3 134 764)" fill="url(#metal-light)" opacity="0.282" />
+      <ellipse cx="116" cy="780" rx="29.4" ry="2.7" transform="rotate(-49.4 116 780)" fill="url(#metal-light)" opacity="0.233" />
+      <ellipse cx="136" cy="764" rx="23.8" ry="4.0" transform="rotate(-46.3 136 764)" fill="url(#metal-light)" opacity="0.384" />
+      <ellipse cx="208" cy="730" rx="18.9" ry="7.8" transform="rotate(-40.6 208 730)" fill="url(#metal-light)" opacity="0.084" />
+    </g>
+    <path d="M77 803 L173 683 Q181 677 179 685 L94 800 L98 802 L79 810 Z" fill="#3c1503" id="piece-tine-slit" />
+    <path d="M58 807 Q64 794 73 781 Q84 764 104 742 Q81 771 67 798 L62 806Z" fill="#fff0b1" opacity="0.62" />
+    <path d="M98 795 Q128 772 158 754 Q131 773 103 795Z" fill="#fff1bc" opacity="0.63" />
+    <path d="M128 633 Q147 629 167 628 Q190 626 214 636 Q193 629 167 630 L128 638Z" fill="#ffedaa" opacity="0.82" />
+    <path d="M211 635 Q245 646 260 660 L264 666 Q245 652 213 638Z" fill="#ffedb0" opacity="0.65" />
+  </g>
+</svg>
