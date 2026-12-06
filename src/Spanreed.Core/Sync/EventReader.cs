@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
 using Spanreed.Core.Catalog;
+using Spanreed.Core.Items;
 using Spanreed.Core.Lua;
 
 namespace Spanreed.Core.Sync;
@@ -10,6 +11,8 @@ public sealed record AddonFile(string Source, string Account, IReadOnlyList<Span
 {
     /// <summary>The world catalog generations still in the file, oldest first.</summary>
     public IReadOnlyList<CatalogGeneration> Catalog { get; init; } = [];
+    /// <summary>The inventory snapshots and item details in the file.</summary>
+    public InventoryScan Inventory { get; init; } = InventoryScan.Empty;
 }
 
 /// <summary>Reads SpanreedDB out of a parsed Spanreed.lua SavedVariables file.</summary>
@@ -39,7 +42,7 @@ public static class EventReader
             }
         }
         events.Sort(static (a, b) => a.Seq.CompareTo(b.Seq));
-        return new AddonFile(source, account, events, db["acked"].AsInt64) { Catalog = ReadCatalog(db) };
+        return new AddonFile(source, account, events, db["acked"].AsInt64) { Catalog = ReadCatalog(db), Inventory = InventoryScan.Read(db) };
     }
 
     /// <summary>SpanreedDB.catalog = { v = 1, gen = N, gens = { [n] = generation } }. Other versions are skipped.</summary>

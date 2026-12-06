@@ -67,6 +67,21 @@ public sealed class Journal(string directory)
         return result.Count > max ? result[^max..] : result;
     }
 
+    /// <summary>Every event in the journal, oldest file first.</summary>
+    public IEnumerable<SpanreedEvent> ReadAll()
+    {
+        if (!System.IO.Directory.Exists(Directory)) yield break;
+        var files = System.IO.Directory.GetFiles(Directory, "events-*.jsonl");
+        Array.Sort(files, StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            foreach (var line in File.ReadLines(file))
+            {
+                if (TryParse(line, out var e)) yield return e;
+            }
+        }
+    }
+
     public static bool TryParse(string line, out SpanreedEvent e)
     {
         e = null!;

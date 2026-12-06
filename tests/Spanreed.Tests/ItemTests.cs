@@ -1,0 +1,248 @@
+using System.Text;
+using Spanreed.Core.Catalog;
+using Spanreed.Core.Items;
+using Spanreed.Core.Sync;
+using Spanreed.Core.Wow;
+
+/// <summary>The item database: reading the addon's inventory, merging snapshots and loot, and searching.</summary>
+internal static class ItemTests
+{
+    private const string Flavor = "_forever_";
+
+    internal static async Task RunAsync(Action<string, bool> check, string fixture)
+    {
+        ReadsTheAddonOutput(check, fixture);
+        MergesSnapshots(check);
+        MergesLoot(check);
+        SharesTheWarbandBank(check);
+        KeepsTheBestDetails(check);
+        Searches(check);
+        ListsSources(check);
+        await PersistsAndBackfillsAsync(check, fixture);
+    }
+
+    // The fixture is what the Lua test's stubbed game wrote: its bags, bank and gear are set in addon_test.lua.
+    private static void ReadsTheAddonOutput(Action<string, bool> check, string fixture)
+    {
+        var file = EventReader.Read(File.ReadAllBytes(fixture), "ACCOUNT", Flavor, "1.60.1.71309")!;
+        var places = file.Inventory.Places.ToDictionary(p => p.Character + "/" + p.Place);
+        check("items: the addon output has bags, bank and gear for its character and the warband bank",
+            places.Count == 4
+            && Same(places["Veriwind-Horizon/bags"].Counts, new() { [2589] = 20, [6948] = 1 })
+            && Same(places["Veriwind-Horizon/bank"].Counts, new() { [2589] = 20 })
+            && Same(places["Veriwind-Horizon/equipped"].Counts, new() { [2489] = 1, [2580] = 1, [4245] = 1 })
+            && Same(places["/warband"].Counts, new() { [2592] = 10 }) && places["/warband"].By == "Veriwind-Horizon");
+        var items = file.Inventory.Items.ToDictionary(i => i.Id);
+        check("items: full details from the game and a bag slot's partial view are both read",
+            items[2589] is { Name: "Linen Cloth", Full: true, Quality: 1, Stack: 200, Price: 13, Type: "Tradeskill", Subtype: "Cloth" }
+            && items[2580] is { Equip: "INVTYPE_CHEST", Level: 12, MinLevel: 7, Quality: 2 }
+            && items[6948] is { Name: "Hearthstone", Full: false, Price: null });
+    }
+
+    private static void MergesSnapshots(Action<string, bool> check)
+    {
+        var db = new ItemDatabase();
+        int first = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 100, (2589, 20), (2592, 5))), []);
+        var linen = db.Items[2589];
+        check("items: a place's first scan is its starting point, not history",
+            first == 2 && linen.History.Count == 0 && linen.FirstSeen == 100);
+
+        int second = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 200, (2589, 15), (4306, 3))), []);
+        check("items: a newer scan records each count that moved, items gone and items new",
+            second == 3
+            && linen.History.Single() == new ItemChange(200, "_forever_|Anna", "bags", -5, 15)
+            && db.Items[2592].History.Single() == new ItemChange(200, "_forever_|Anna", "bags", -5, 0)
+            && db.Items[4306].History.Single() == new ItemChange(200, "_forever_|Anna", "bags", 3, 3));
+        check("items: held counts come from the newest scan only", db.HeldCounts()[2589] == 15 && !db.HeldCounts().ContainsKey(2592));
+
+        int again = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 200, (2589, 1))), []);
+        int older = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 150, (2589, 1))), []);
+        check("items: a scan no newer than the saved one changes nothing", again == 0 && older == 0
+            && db.HeldCounts()[2589] == 15 && linen.History.Count == 1);
+
+        // Bags and bank are separate places of the same character.
+        db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bank", 210, (2589, 30))), []);
+        check("items: an item's count is the sum of its places", db.HeldCounts()[2589] == 45 && linen.History.Count == 1);
+
+        var capped = new ItemDatabase();
+        for (int i = 1; i <= ItemDatabase.HistoryLimit + 5; i++)
+            capped.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", i, (2589, i))), []);
+        var history = capped.Items[2589].History;
+        check("items: history keeps the newest entries up to the limit", history.Count == ItemDatabase.HistoryLimit
+            && history[0].Time == 6 && history[^1].Time == ItemDatabase.HistoryLimit + 5);
+    }
+
+    private static void MergesLoot(Action<string, bool> check)
+    {
+        var db = new ItemDatabase();
+        db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 100, (2589, 4))), []);
+        var events = Events("s", Loot(1, 150, 2589, 2, "Linen Cloth"), Loot(2, 160, 6948, null, "Hearthstone"), Ev(3, 170, "death"));
+        int changed = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 300, (2589, 6))), events);
+        var linen = db.Items[2589].History;
+        check("items: loot adds to the looted total and goes into history in time order",
+            changed == 2 && db.Items[2589].Looted == 2 && db.Items[6948].Looted == 1
+            && linen.Select(c => (c.Time, c.Place, c.Delta)).SequenceEqual([(150L, ItemChange.Loot, 2L), (300L, "bags", 2L)]));
+        check("items: a looted item that was never scanned takes its name from the loot",
+            db.Items[6948].Details is { Name: "Hearthstone", Full: false } && db.LootMerged["s"] == 3);
+
+        int repeat = db.Merge("s", "A#1", Flavor, InventoryScan.Empty, events);
+        int fromJournal = db.MergeLoot(events);
+        check("items: loot already merged is not counted again", repeat == 0 && fromJournal == 0 && db.Items[2589].Looted == 2);
+        int other = db.MergeLoot(Events("other", Loot(1, 400, 2589, 5, "Linen Cloth")));
+        check("items: each addon install has its own loot watermark", other == 1 && db.Items[2589].Looted == 7);
+    }
+
+    private static void SharesTheWarbandBank(Action<string, bool> check)
+    {
+        var db = new ItemDatabase();
+        db.Merge("one", "123456#1", Flavor, Scan(Warband(100, "Anna", (2592, 10))), []);
+        db.Merge("two", "123456#2", Flavor, Scan(Warband(200, "Joe", (2592, 4))), []);
+        db.Merge("one", "123456#1", Flavor, Scan(Warband(150, "Anna", (2592, 99))), []);
+        var holder = db.Holders[ItemDatabase.WarbandKey(Flavor, "123456#1")];
+        check("items: game licenses of one Battle.net account share one warband bank, newest scan wins",
+            db.Holders.Count == 1 && db.HeldCounts()[2592] == 4 && holder.Places["warband"].By == "Joe" && holder.Name == "Warband bank");
+        db.Merge("three", "999#1", Flavor, Scan(Warband(300, "Kel", (2592, 1))), []);
+        check("items: another Battle.net account has its own warband bank", db.Holders.Count == 2 && db.HeldCounts()[2592] == 5);
+    }
+
+    private static void KeepsTheBestDetails(Action<string, bool> check)
+    {
+        var db = new ItemDatabase();
+        db.Merge("s", "A#1", Flavor, new InventoryScan([], [new ItemInfo(6948, "Hearthstone", Quality: 1, Time: 100)]), []);
+        db.Merge("s", "A#1", Flavor, new InventoryScan([], [new ItemInfo(6948, "Hearthstone", Quality: 1, Stack: 1, Price: 0, Full: true, Time: 200)]), []);
+        int stale = db.Merge("s", "A#1", Flavor, new InventoryScan([], [new ItemInfo(6948, "Hearthstone (slot)", Time: 300)]), []);
+        check("items: full details replace a partial view, and a later partial view does not replace them",
+            stale == 0 && db.Items[6948].Details is { Full: true, Stack: 1, Name: "Hearthstone" });
+    }
+
+    private static void Searches(Action<string, bool> check)
+    {
+        var db = new ItemDatabase();
+        db.Merge("s", "A#1", Flavor, new InventoryScan(
+            [Place("Anna", "bags", 100, (2589, 20), (2996, 1), (4306, 7)), Place("Anna", "equipped", 120, (2580, 1), (2489, 1))],
+            [
+                new ItemInfo(2589, "Linen Cloth", 1, Type: "Tradeskill", Subtype: "Cloth", Full: true, Time: 1),
+                new ItemInfo(2996, "Bolt of Linen Cloth", 1, Type: "Tradeskill", Subtype: "Cloth", Full: true, Time: 1),
+                new ItemInfo(2580, "Reinforced Linen Cape", 2, Type: "Armor", Subtype: "Cloth", Full: true, Time: 1),
+                new ItemInfo(4306, "Silk Cloth", 1, Type: "Tradeskill", Subtype: "Cloth", Full: true, Time: 1),
+                new ItemInfo(2592, "Wool Cloth", 1, Type: "Tradeskill", Subtype: "Cloth", Full: true, Time: 1),
+            ]), []);
+
+        static string[] Names(ItemSearchResult r) => [.. r.Hits.Select(h => h.Name)];
+        check("search: exact name, then name prefix, then word prefix, then contains, then type or subtype",
+            Names(ItemSearch.Search(db, "linen cloth")).SequenceEqual(["Linen Cloth", "Bolt of Linen Cloth", "Reinforced Linen Cape"])
+            && Names(ItemSearch.Search(db, "LINEN")).SequenceEqual(["Linen Cloth", "Bolt of Linen Cloth", "Reinforced Linen Cape"])
+            && Names(ItemSearch.Search(db, "inen")).SequenceEqual(["Linen Cloth", "Bolt of Linen Cloth", "Reinforced Linen Cape"]));
+        check("search: words match in any order as word prefixes", Names(ItemSearch.Search(db, "cape  lin")).SequenceEqual(["Reinforced Linen Cape"]));
+        check("search: ties go to the item held in the larger number",
+            Names(ItemSearch.Search(db, "cloth")).Take(3).SequenceEqual(["Linen Cloth", "Silk Cloth", "Bolt of Linen Cloth"]));
+        check("search: type and subtype match after names", Names(ItemSearch.Search(db, "armor")).SequenceEqual(["Reinforced Linen Cape"])
+            && Names(ItemSearch.Search(db, "tradeskill silk")).SequenceEqual(["Silk Cloth"]));
+        check("search: an ID with or without # finds that item, including one without details",
+            ItemSearch.Search(db, "#2589").Hits.Single().Id == 2589 && ItemSearch.Search(db, " 2489 ").Hits.Single() is { Name: "Item 2489", Named: false, Held: 1 }
+            && ItemSearch.Search(db, "99999").Total == 0);
+        check("search: held only leaves out items nobody has", ItemSearch.Search(db, "cloth").Total == 5
+            && Names(ItemSearch.Search(db, "wool")).Length == 1 && ItemSearch.Search(db, "wool", heldOnly: true).Total == 0);
+        var recent = ItemSearch.Search(db, "", limit: 2);
+        check("search: an empty query lists the most recently seen first, up to the limit",
+            recent.Total == 6 && recent.Hits.Count == 2 && recent.Hits.All(h => h.LastSeen == 120)
+            && Names(recent).SequenceEqual(["Item 2489", "Reinforced Linen Cape"]));
+    }
+
+    private static void ListsSources(Action<string, bool> check)
+    {
+        var db = new ItemDatabase();
+        db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 100, (2672, 3)), Place("Anna", "bank", 90, (2672, 2))), []);
+        var catalog = new WorldCatalog();
+        catalog.Npcs["299"] = new NpcRecord { Name = "Diseased Young Wolf" };
+        catalog.Npcs["1250"] = new NpcRecord { Name = "Drake Lindgren" };
+        catalog.Loot["npc:299"] = new LootRecord { Opens = 4, Items = { ["2672"] = new LootItem { Drops = 1, Total = 2 } } };
+        catalog.Loot["npc:299|Skinning"] = new LootRecord { Opens = 2, Items = { ["2672"] = new LootItem { Drops = 2, Total = 2 } } };
+        catalog.Loot["object:1617"] = new LootRecord { Opens = 1, Items = { ["2770"] = new LootItem { Drops = 1, Total = 1 } } };
+        catalog.Vendors["1250"] = new VendorRecord { Items = { ["2672"] = new VendorItem { Price = 25, Stack = 5 } } };
+
+        var view = ItemSearch.View(db, 2672, catalog)!;
+        check("view: locations list each place with its count, largest first",
+            view.Locations.Select(l => (l.Holder, l.Place, l.Count)).SequenceEqual([("Anna", "bags", 3L), ("Anna", "bank", 2L)]) && view.Hit.Held == 5);
+        check("view: loot sources by drop rate, named from the catalog, then vendors with their price",
+            view.Sources.SequenceEqual([
+                new ItemSource("loot", "Diseased Young Wolf (Skinning)", 2, 1.0, null),
+                new ItemSource("loot", "Diseased Young Wolf", 2, 0.25, null),
+                new ItemSource("vendor", "Drake Lindgren", 5, null, 25),
+            ]));
+        check("view: an unknown item has no view and an unnamed object is named by ID",
+            ItemSearch.View(db, 1, catalog) is null && ItemSearch.LootSourceName(catalog, "object:1617") == "Object 1617");
+    }
+
+    private static async Task PersistsAndBackfillsAsync(Action<string, bool> check, string fixture)
+    {
+        var temp = Directory.CreateTempSubdirectory("spanreed-items-");
+        try
+        {
+            var install = new WowInstall(Path.Combine(temp.FullName, "World of Warcraft"), Flavor, "1.60.1.71309");
+            var svDir = Path.Combine(install.AccountsPath, "123456#1", "SavedVariables");
+            Directory.CreateDirectory(svDir);
+            var svFile = Path.Combine(svDir, "Spanreed.lua");
+            File.Copy(fixture, svFile);
+            var paths = new SpanreedPaths(Path.Combine(temp.FullName, "home"));
+            using (var engine = new SyncEngine(paths))
+            {
+                var ingested = await engine.IngestFileAsync(install, svFile);
+                var linen = await engine.GetItemAsync(2589);
+                check("engine: ingesting the addon output fills the item database",
+                    ingested is { ItemChanges: > 0 } && File.Exists(paths.ItemsFile)
+                    && linen is { Hit: { Name: "Linen Cloth", Held: 40 }, Looted: 2 } && linen.History.Single().Place == ItemChange.Loot);
+                var search = await engine.SearchItemsAsync("linen");
+                check("engine: search reads the merged database",
+                    search.Hits.Select(h => h.Name).SequenceEqual(["Linen Cloth", "Reinforced Linen Cape"]));
+                var again = await engine.IngestFileAsync(install, svFile);
+                check("engine: the same file twice changes no item", again is { ItemChanges: 0 });
+            }
+
+            using (var engine = new SyncEngine(paths))
+            {
+                var restarted = await engine.IngestFileAsync(install, svFile);
+                var linen = await engine.GetItemAsync(2589);
+                check("engine: a restarted client reads items.json and counts nothing twice",
+                    restarted is { ItemChanges: 0 } && linen is { Looted: 2, Hit.Held: 40 });
+            }
+
+            // Without items.json (a new install of this version, or a file set aside), loot comes back from the journal.
+            File.WriteAllText(paths.ItemsFile, "{ not json");
+            using (var engine = new SyncEngine(paths))
+            {
+                var backfilled = await engine.GetItemAsync(2589);
+                bool setAside = Directory.GetFiles(paths.Root, "items.json.unreadable-*").Length == 1;
+                var reread = await engine.IngestFileAsync(install, svFile);
+                var linen = await engine.GetItemAsync(2589);
+                check("engine: a new item database starts with the journal's loot and does not count it again",
+                    setAside && backfilled is { Looted: 2, Hit.Held: 0 } && linen is { Looted: 2, Hit.Held: 40 } && reread is { ItemChanges: > 0 });
+            }
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    private static PlaceScan Place(string character, string place, long time, params (long Id, long Count)[] items) =>
+        new(character, place, time, items.ToDictionary(i => i.Id, i => i.Count));
+
+    private static PlaceScan Warband(long time, string by, params (long Id, long Count)[] items) =>
+        Place("", InventoryScan.Warband, time, items) with { By = by };
+
+    private static InventoryScan Scan(params PlaceScan[] places) => new(places, []);
+
+    private static bool Same(IReadOnlyDictionary<long, long> actual, Dictionary<long, long> expected) =>
+        actual.Count == expected.Count && expected.All(e => actual.TryGetValue(e.Key, out long v) && v == e.Value);
+
+    private static string Loot(long seq, long time, long item, long? count, string name) =>
+        Ev(seq, time, "loot", $", [\"item\"] = {item}, [\"name\"] = \"{name}\"" + (count is long n ? $", [\"count\"] = {n}" : ""));
+
+    private static string Ev(long seq, long time, string kind, string extra = "") =>
+        $"{{ [\"seq\"] = {seq}, [\"t\"] = {time}, [\"k\"] = \"{kind}\", [\"c\"] = \"Anna\"{extra} }}, ";
+
+    private static IReadOnlyList<SpanreedEvent> Events(string source, params string[] events) =>
+        EventReader.Read(Encoding.UTF8.GetBytes($"SpanreedDB = {{ [\"id\"] = \"{source}\", [\"events\"] = {{ {string.Concat(events)} }} }}"),
+            "A#1", Flavor, "1.60.1.71309")!.Events;
+}

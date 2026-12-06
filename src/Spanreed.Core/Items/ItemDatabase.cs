@@ -1,0 +1,214 @@
+using System.Text.Json.Serialization;
+using Spanreed.Core.Sync;
+
+namespace Spanreed.Core.Items;
+
+/// <summary>
+/// Every item the addon has seen, where each one is now, and how its counts changed. It is built from the
+/// addon's inventory snapshots and the journal's loot events, and saved as items.json beside the journal.
+/// A newer snapshot of a place replaces the older one; the difference between the two becomes history.
+/// </summary>
+public sealed class ItemDatabase
+{
+    /// <summary>The most history entries kept per item; the oldest are dropped first.</summary>
+    public const int HistoryLimit = 100;
+
+    public int Schema { get; set; } = 1;
+    public Dictionary<long, ItemRecord> Items { get; set; } = [];
+    /// <summary>Keyed by <see cref="CharacterKey"/> or <see cref="WarbandKey"/>.</summary>
+    public Dictionary<string, HolderRecord> Holders { get; set; } = [];
+    /// <summary>
+    /// The highest event sequence number read for loot, per addon install id. It is saved with the data, so
+    /// a crash can never count a loot event twice or skip it.
+    /// </summary>
+    public Dictionary<string, long> LootMerged { get; set; } = [];
+
+    public static string CharacterKey(string flavor, string character) => flavor + "|" + character;
+
+    /// <summary>
+    /// The warband bank belongs to the Battle.net account, which WTF names its account folders after
+    /// ("ID#1", "ID#2" for each game license), so every license's addon reports the same bank.
+    /// </summary>
+    public static string WarbandKey(string flavor, string account)
+    {
+        int hash = account.IndexOf('#', StringComparison.Ordinal);
+        return flavor + "|" + InventoryScan.Warband + "|" + (hash > 0 ? account[..hash] : account);
+    }
+
+    /// <summary>Merges one addon file's inventory snapshots, item details and loot events.</summary>
+    /// <returns>How many items changed: new details, new counts or new loot.</returns>
+    public int Merge(string source, string account, string flavor, InventoryScan scan, IEnumerable<SpanreedEvent> events)
+    {
+        var changed = new HashSet<long>();
+        MergeDetails(scan.Items, changed);
+        foreach (var place in scan.Places)
+        {
+            var key = place.Place == InventoryScan.Warband ? WarbandKey(flavor, account) : CharacterKey(flavor, place.Character);
+            MergePlace(key, flavor, place, changed);
+        }
+        MergeLoot(source, events, changed);
+        return changed.Count;
+    }
+
+    /// <summary>
+    /// Reads loot from journal events that were recorded before this database existed. Events of an addon
+    /// install already merged are skipped, so this may run with any mix of old and new events.
+    /// </summary>
+    public int MergeLoot(IEnumerable<SpanreedEvent> events)
+    {
+        var changed = new HashSet<long>();
+        foreach (var group in events.GroupBy(e => e.Source, StringComparer.Ordinal))
+            MergeLoot(group.Key, group, changed);
+        return changed.Count;
+    }
+
+    private void MergeDetails(IReadOnlyList<ItemInfo> items, HashSet<long> changed)
+    {
+        foreach (var info in items)
+        {
+            var record = Record(info.Id);
+            var known = record.Details;
+            // Full details replace anything older; a bag slot's partial view only stands in until then.
+            bool newer = known is null
+                || (info.Full && (!known.Full || info.Time > known.Time))
+                || (!known.Full && !info.Full && info.Time > known.Time && info.Name is not null);
+            if (!newer) continue;
+            record.Details = info;
+            changed.Add(info.Id);
+        }
+    }
+
+    private void MergePlace(string key, string flavor, PlaceScan scan, HashSet<long> changed)
+    {
+        if (!Holders.TryGetValue(key, out var holder))
+        {
+            Holders[key] = holder = new HolderRecord
+            {
+                Name = scan.Place == InventoryScan.Warband ? "Warband bank" : scan.Character,
+                Flavor = flavor,
+                Warband = scan.Place == InventoryScan.Warband,
+            };
+        }
+        holder.Places.TryGetValue(scan.Place, out var previous);
+        if (previous is not null && scan.Time <= previous.Time) return;
+
+        foreach (var (id, count) in scan.Counts)
+        {
+            var record = Record(id);
+            record.Seen(scan.Time);
+            long before = previous?.Items.GetValueOrDefault(id) ?? 0;
+            if (count == before) continue;
+            changed.Add(id);
+            // The first scan of a place is its starting point, not a change.
+            if (previous is not null) record.Add(new ItemChange(scan.Time, key, scan.Place, count - before, count));
+        }
+        if (previous is not null)
+        {
+            foreach (var (id, before) in previous.Items)
+            {
+                if (scan.Counts.ContainsKey(id)) continue;
+                Record(id).Add(new ItemChange(scan.Time, key, scan.Place, -before, 0));
+                changed.Add(id);
+            }
+        }
+        holder.Places[scan.Place] = new PlaceRecord(scan.Time, new Dictionary<long, long>(scan.Counts), scan.By);
+    }
+
+    private void MergeLoot(string source, IEnumerable<SpanreedEvent> events, HashSet<long> changed)
+    {
+        long merged = LootMerged.GetValueOrDefault(source);
+        long highest = merged;
+        foreach (var e in events)
+        {
+            if (e.Seq <= merged) continue;
+            highest = Math.Max(highest, e.Seq);
+            if (e.Kind != "loot" || e.Number("item") is not long id || id <= 0) continue;
+            long count = e.Number("count") is long n && n > 0 ? n : 1;
+            long time = e.Time.ToUnixTimeSeconds();
+            var record = Record(id);
+            record.Looted += count;
+            record.Seen(time);
+            if (record.Details is null && e.Text("name") is { Length: > 0 } name)
+                record.Details = new ItemInfo(id, name, Time: time);
+            record.Add(new ItemChange(time, CharacterKey(e.Flavor, e.Character), ItemChange.Loot, count, null));
+            changed.Add(id);
+        }
+        if (highest > merged) LootMerged[source] = highest;
+    }
+
+    private ItemRecord Record(long id)
+    {
+        if (!Items.TryGetValue(id, out var record)) Items[id] = record = new ItemRecord { Id = id };
+        return record;
+    }
+
+    /// <summary>How many of each item every holder has now, summed over their places.</summary>
+    public Dictionary<long, long> HeldCounts()
+    {
+        var held = new Dictionary<long, long>();
+        foreach (var holder in Holders.Values)
+        {
+            foreach (var place in holder.Places.Values)
+            {
+                foreach (var (id, count) in place.Items) held[id] = held.GetValueOrDefault(id) + count;
+            }
+        }
+        return held;
+    }
+}
+
+public sealed class ItemRecord
+{
+    public long Id { get; set; }
+    public ItemInfo? Details { get; set; }
+    /// <summary>The first and latest time the item was in a scan or a loot event, in Unix seconds.</summary>
+    public long FirstSeen { get; set; }
+    public long LastSeen { get; set; }
+    /// <summary>The total count looted, from the journal's loot events.</summary>
+    public long Looted { get; set; }
+    /// <summary>Oldest first, at most <see cref="ItemDatabase.HistoryLimit"/> entries.</summary>
+    public List<ItemChange> History { get; set; } = [];
+
+    internal void Seen(long time)
+    {
+        if (time <= 0) return;
+        FirstSeen = FirstSeen == 0 ? time : Math.Min(FirstSeen, time);
+        LastSeen = Math.Max(LastSeen, time);
+    }
+
+    internal void Add(ItemChange change)
+    {
+        // Loot events and scans arrive in separate batches, so insert by time rather than append.
+        int index = History.Count;
+        while (index > 0 && History[index - 1].Time > change.Time) index--;
+        History.Insert(index, change);
+        if (History.Count > ItemDatabase.HistoryLimit) History.RemoveRange(0, History.Count - ItemDatabase.HistoryLimit);
+    }
+}
+
+/// <summary>A change to an item: a place's count moved by <see cref="Delta"/> to <see cref="Count"/>, or a loot.</summary>
+/// <param name="Holder">The holder's key in <see cref="ItemDatabase.Holders"/>.</param>
+/// <param name="Place">"bags", "bank", "equipped", "warband" or <see cref="Loot"/>.</param>
+/// <param name="Count">The place's count after the change; null for loot.</param>
+public sealed record ItemChange(long Time, string Holder, string Place, long Delta, long? Count)
+{
+    public const string Loot = "loot";
+}
+
+public sealed class HolderRecord
+{
+    /// <summary>The character's name, or "Warband bank".</summary>
+    public string Name { get; set; } = "";
+    public string Flavor { get; set; } = "";
+    public bool Warband { get; set; }
+    /// <summary>The latest snapshot of each place: "bags", "bank", "equipped" or "warband".</summary>
+    public Dictionary<string, PlaceRecord> Places { get; set; } = [];
+}
+
+/// <param name="By">For the warband bank, the character who had the bank open.</param>
+public sealed record PlaceRecord(long Time, Dictionary<long, long> Items, string? By = null);
+
+[JsonSourceGenerationOptions(WriteIndented = false, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(ItemDatabase))]
+internal sealed partial class ItemsJson : JsonSerializerContext;
