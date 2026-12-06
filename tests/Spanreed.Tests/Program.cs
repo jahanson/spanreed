@@ -84,6 +84,93 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         EventFormatter.Describe(reloads.Events[0]) is { Title: "Synced", Detail: "Stranglethorn Vale · 8g 87s 71c" });
     Check("feed: a plain reload reads as Reloaded the UI", EventFormatter.Describe(reloads.Events[1]).Title == "Reloaded the UI");
 
+    // --- Live feed: runs of more than 5 same-kind events collapse into one summary row ---
+    // Events are built chronologically like the addon writes them; the feed lists them newest first.
+    static List<SpanreedEvent> NewestFirst(string events, string source = "feed") =>
+        [.. Enumerable.Reverse(EventReader.Read(System.Text.Encoding.UTF8.GetBytes($"SpanreedDB = {{ [\"id\"] = \"{source}\", [\"events\"] = {{ {events} }} }}"),
+            "ACCOUNT", "_forever_", "1.60.1.71309")!.Events)];
+    static string Ev(int seq, string kind, string extra, string character = "Veriwind") =>
+        $"{{ [\"seq\"] = {seq}, [\"t\"] = {1764900000 + seq * 7}, [\"k\"] = \"{kind}\", [\"c\"] = \"{character}\"{extra} }}, ";
+
+    // One money change, then 5 loots, then 6 money changes. Only the 6 collapse; 5 is not "over 5", and the
+    // lone older money change is not part of the run because the loots sit between them.
+    var mixed = NewestFirst(Ev(1, "money", ", [\"money\"] = 100, [\"delta\"] = 100")
+        + string.Concat(Enumerable.Range(2, 5).Select(i => Ev(i, "loot", ", [\"item\"] = 2589, [\"name\"] = \"Linen Cloth\"")))
+        + string.Concat(Enumerable.Range(7, 6).Select(i => Ev(i, "money", $", [\"money\"] = {100 + i}, [\"delta\"] = 1"))));
+    Check("feed: 6 same-kind events collapse into one row, a run of 5 and a separated event stay as single rows",
+        FeedGrouping.Group(mixed).SequenceEqual([new FeedRange(0, 6), new(6, 1), new(7, 1), new(8, 1), new(9, 1), new(10, 1), new(11, 1)]));
+
+    var twoCharacters = NewestFirst(string.Concat(Enumerable.Range(1, 6).Select(i =>
+        Ev(i, "money", ", [\"money\"] = 100, [\"delta\"] = 1", i <= 3 ? "Veriwind" : "Ixchel"))));
+    Check("feed: a run is one character's; 3 + 3 from two characters stay as single rows",
+        FeedGrouping.Group(twoCharacters).Count == 6);
+    // The same name from two addon sources (another flavor or account) is not one gold stream.
+    var twoSources = NewestFirst(string.Concat(Enumerable.Range(4, 3).Select(i => Ev(i, "money", ", [\"money\"] = 100, [\"delta\"] = 1"))), "classic")
+        .Concat(NewestFirst(string.Concat(Enumerable.Range(1, 3).Select(i => Ev(i, "money", ", [\"money\"] = 100, [\"delta\"] = 1"))), "forever")).ToList();
+    Check("feed: a run is one addon source's; 3 + 3 from two sources stay as single rows",
+        FeedGrouping.Group(twoSources).Count == 6);
+
+    // A run keeps its key while events join at the top and the 500-event limit drops its oldest, so an
+    // expanded run stays open. Seq 1-8 are money changes; each window is what the feed holds at that moment.
+    var eight = NewestFirst(string.Concat(Enumerable.Range(1, 8).Select(i => Ev(i, "money", $", [\"money\"] = {100 + i}, [\"delta\"] = 1"))));
+    List<SpanreedEvent> Window(int from, int to) => [.. eight.Where(e => e.Seq >= from && e.Seq <= to)];
+    string RunKey(FeedRunKeys keys, List<SpanreedEvent> feed) => keys.Assign(feed, FeedGrouping.Group(feed)).Single();
+    var runKeys = new FeedRunKeys();
+    string firstKey = RunKey(runKeys, Window(1, 6));
+    Check("feed: a run's key holds as it grows (seq 7 in), loses its oldest (seq 1 out) and does both (seq 8 in, 2 out)",
+        firstKey == "run:feed:1" && RunKey(runKeys, Window(1, 7)) == firstKey && RunKey(runKeys, Window(2, 7)) == firstKey
+        && RunKey(runKeys, Window(3, 8)) == firstKey);
+    Check("feed: a run seen for the first time is keyed by its oldest event",
+        RunKey(new FeedRunKeys(), Window(3, 8)) == "run:feed:3");
+
+    // Ingest refreshes once per batch. An addon sync can replace all 500 visible events before the next refresh.
+    var fullWindow = Enumerable.Range(1, 500).Reverse().Select(seq => eight[0] with { Seq = seq }).ToList();
+    var batchKeys = new FeedRunKeys();
+    string expandedKey = RunKey(batchKeys, fullWindow);
+    void PushAtLimit(SpanreedEvent e)
+    {
+        fullWindow.Insert(0, e);
+        batchKeys.OnEvicted(fullWindow[^1], fullWindow[^2]);
+        fullWindow.RemoveAt(fullWindow.Count - 1);
+    }
+    for (int seq = 501; seq <= 1000; seq++) PushAtLimit(eight[0] with { Seq = seq });
+    Check("feed: an uninterrupted run stays expanded when one batch replaces all 500 events",
+        RunKey(batchKeys, fullWindow) == expandedKey);
+    PushAtLimit(eight[0] with { Seq = 1001, Source = "other" });
+    for (int seq = 1002; seq <= 1501; seq++) PushAtLimit(eight[0] with { Seq = seq });
+    Check("feed: a source change within a batch starts a new run even if the separator has left the window",
+        RunKey(batchKeys, fullWindow) != expandedKey);
+
+    // Gold before the run was 8g 87s 71c. Changes: +2s 65c, -20s, -20s, +4s 35c, +31s 57c, +25s 87c.
+    var gold = NewestFirst(Ev(1, "money", ", [\"money\"] = 89036, [\"delta\"] = 265") + Ev(2, "money", ", [\"money\"] = 87036, [\"delta\"] = -2000")
+        + Ev(3, "money", ", [\"money\"] = 85036, [\"delta\"] = -2000") + Ev(4, "money", ", [\"money\"] = 85471, [\"delta\"] = 435")
+        + Ev(5, "money", ", [\"money\"] = 88628, [\"delta\"] = 3157") + Ev(6, "money", ", [\"money\"] = 91215, [\"delta\"] = 2587"));
+    Check("feed: a gold run reads as its count and net change, from the balance before it to the one after",
+        EventFormatter.DescribeRun(gold) is { Title: "6 gold changes, net +24s 44c", Detail: "8g 87s 71c → 9g 12s 15c" });
+
+    // Copper Ore 1 (no count) + 2 is looted first, Linen Cloth 2 + 3 + 1 more, then Malachite and Rough Stone once each.
+    var loots = NewestFirst(Ev(1, "loot", ", [\"name\"] = \"Copper Ore\"") + Ev(2, "loot", ", [\"name\"] = \"Linen Cloth\", [\"count\"] = 2")
+        + Ev(3, "loot", ", [\"name\"] = \"Linen Cloth\", [\"count\"] = 3") + Ev(4, "loot", ", [\"name\"] = \"Malachite\", [\"count\"] = 1")
+        + Ev(5, "loot", ", [\"name\"] = \"Copper Ore\", [\"count\"] = 2") + Ev(6, "loot", ", [\"name\"] = \"Rough Stone\"")
+        + Ev(7, "loot", ", [\"name\"] = \"Linen Cloth\", [\"count\"] = 1"));
+    Check("feed: a loot run totals each item, largest first, and counts the rest",
+        EventFormatter.DescribeRun(loots) is { Title: "Looted 7 times", Detail: "Linen Cloth x6 · Copper Ore x3 · Malachite", More: "1 more" });
+
+    // The two class-specific dolls have the same link text. Each ID also appears once without a name.
+    var dollLoot = NewestFirst(Ev(1, "loot", ", [\"item\"] = 19813")
+        + Ev(2, "loot", ", [\"item\"] = 19814, [\"name\"] = \"Punctured Voodoo Doll\", [\"count\"] = 2")
+        + Ev(3, "loot", ", [\"item\"] = 2589, [\"name\"] = \"Linen Cloth\", [\"count\"] = 2")
+        + Ev(4, "loot", ", [\"item\"] = 19813, [\"name\"] = \"Punctured Voodoo Doll\", [\"count\"] = 2")
+        + Ev(5, "loot", ", [\"item\"] = 19814")
+        + Ev(6, "loot", ", [\"item\"] = 2589, [\"count\"] = 2"));
+    Check("feed: loot totals follow item IDs across missing names and distinguish identically named loot",
+        EventFormatter.DescribeRun(dollLoot) is { Detail: "Linen Cloth x4 · Punctured Voodoo Doll (#19813) x3 · Punctured Voodoo Doll (#19814) x3", More: "" });
+
+    var reloadRun = NewestFirst(string.Concat(Enumerable.Range(1, 6).Select(i =>
+        Ev(i, "reload", $"{(i % 3 == 0 ? ", [\"sync\"] = true" : "")}, [\"zone\"] = \"Stranglethorn Vale\", [\"money\"] = 88771"))));
+    Check("feed: a reload run says how many came from /spanreed sync",
+        EventFormatter.DescribeRun(reloadRun) is { Title: "Reloaded the UI 6 times", Detail: "2 from /spanreed sync · Stranglethorn Vale · 8g 87s 71c" });
+
     var quests = EventReader.Read(
         """
         SpanreedDB = { ["id"] = "q", ["events"] = {

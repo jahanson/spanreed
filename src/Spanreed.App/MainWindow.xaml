@@ -160,28 +160,44 @@
                             <TextBlock Text="Live feed" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource SrForeground}" />
                             <TextBlock x:Name="FeedCount" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource SrMuted}" />
                         </Grid>
-                        <ListView x:Name="FeedList" Grid.Row="1" ItemsSource="{x:Bind Feed}" SelectionMode="None" Padding="6,6">
+                        <ListView x:Name="FeedList" Grid.Row="1" ItemsSource="{x:Bind Feed}" SelectionMode="None" Padding="6,6"
+                                  IsItemClickEnabled="True" ItemClick="FeedList_ItemClick">
                             <ListView.ItemContainerTransitions>
                                 <TransitionCollection>
                                     <AddDeleteThemeTransition />
                                 </TransitionCollection>
                             </ListView.ItemContainerTransitions>
                             <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="local:FeedItem">
-                                    <Grid ColumnSpacing="14" Padding="6,9">
+                                <!-- Expanded events are ordinary list items, with the rail in the summary icon's column.
+                                     Every row reserves the chevron column so its time stays aligned. -->
+                                <DataTemplate x:DataType="local:FeedRow">
+                                    <Grid ColumnSpacing="14" Padding="6,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="32" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="12" />
                                         </Grid.ColumnDefinitions>
-                                        <Border Width="32" Height="32" CornerRadius="8" Background="{StaticResource SrCardHover}" BorderBrush="{StaticResource SrBorder}" BorderThickness="1">
+                                        <Border Width="32" Height="32" CornerRadius="8" Background="{StaticResource SrCardHover}" BorderBrush="{StaticResource SrBorder}" BorderThickness="1"
+                                                Visibility="{x:Bind ShowIcon, Mode=OneWay}">
                                             <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{x:Bind GlyphBrush}" />
                                         </Border>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                            <TextBlock Text="{x:Bind Title}" FontSize="14" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind Detail}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{StaticResource SrBorder}" Visibility="{x:Bind ShowRail, Mode=OneWay}" />
+                                        <StackPanel Grid.Column="1" Margin="{x:Bind TextMargin, Mode=OneWay}" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="{x:Bind TitleSize, Mode=OneWay}" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
+                                            <!-- The detail shortens first so the count and character stay visible. -->
+                                            <Grid HorizontalAlignment="Left">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{x:Bind Detail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind DetailTail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" />
+                                            </Grid>
                                         </StackPanel>
-                                        <TextBlock Grid.Column="2" Text="{x:Bind TimeText}" FontFamily="{StaticResource SrMono}" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{x:Bind TimeText, Mode=OneWay}" FontFamily="{StaticResource SrMono}" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
+                                        <FontIcon Grid.Column="3" Glyph="{x:Bind ChevronGlyph, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}"
+                                                  VerticalAlignment="Center" Visibility="{x:Bind IsGroup}" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>

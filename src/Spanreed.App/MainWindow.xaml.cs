@@ -25,11 +25,14 @@ public sealed partial class MainWindow : Window
     private readonly SemaphoreSlim _updateGate = new(1, 1);
     private readonly HashSet<string> _characters = new(StringComparer.Ordinal);
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
+    // The feed's events, newest first. Feed shows them grouped; runs of one kind collapse into one row.
+    private readonly List<SpanreedEvent> _events = [];
+    private readonly FeedRunKeys _runKeys = new();
     private DateTimeOffset? _lastSync;
     private int _today;
     private bool _started;
 
-    public ObservableCollection<FeedItem> Feed { get; } = [];
+    public ObservableCollection<FeedRow> Feed { get; } = [];
     public ObservableCollection<InstallItem> Installs { get; } = [];
 
     public MainWindow()
@@ -84,6 +87,7 @@ public sealed partial class MainWindow : Window
         // Disk work off the UI thread; the window paints first.
         var (installs, recent) = await Task.Run(() => (_engine.Discover(), _engine.Journal.ReadRecent(200)));
         foreach (var e in recent) AddEvent(e, countToday: true);
+        RefreshFeed();
         ShowInstalls(installs);
         UpdateStats();
         try
@@ -134,6 +138,7 @@ public sealed partial class MainWindow : Window
     {
         _lastSync = DateTimeOffset.Now;
         foreach (var e in result.NewEvents) AddEvent(e, countToday: true);
+        RefreshFeed();
         if (result.UploadError is { } error)
             ShowNotice(InfoBarSeverity.Warning, "Upload failed", $"{error}. Events stay in the addon until the endpoint accepts them.");
         else if (result.NewEvents.Count > 0 || result.CatalogGenerations > 0)
@@ -150,16 +155,50 @@ public sealed partial class MainWindow : Window
 
     private void AddEvent(SpanreedEvent e, bool countToday)
     {
-        var item = new FeedItem(e);
-        if (!_keys.Add(item.Key)) return;
-        Feed.Insert(0, item);
-        if (Feed.Count > FeedLimit)
+        if (!_keys.Add(FeedGrouping.KeyOf(e))) return;
+        _events.Insert(0, e);
+        if (_events.Count > FeedLimit)
         {
-            _keys.Remove(Feed[^1].Key);
-            Feed.RemoveAt(Feed.Count - 1);
+            _runKeys.OnEvicted(_events[^1], _events[^2]);
+            _keys.Remove(FeedGrouping.KeyOf(_events[^1]));
+            _events.RemoveAt(_events.Count - 1);
         }
         if (e.Character.Length > 0) _characters.Add(e.Character);
         if (countToday && e.Time.ToLocalTime().Date == DateTime.Today) _today++;
+    }
+
+    // Display-only: a run of more than five same-kind events shows as one row. The run keeps its key, and so
+    // its row and expanded state, while new events join it at the top and the feed limit trims its oldest.
+    private void RefreshFeed() => FeedRows.Refresh(Feed, _events, _runKeys);
+
+    private void FeedList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not FeedRow row) return;
+        var header = row.Parent ?? row;
+        if (!header.IsGroup) return;
+        header.Toggle();
+        RefreshFeed();
+        // The ListView finishes handling the invocation and moves focus when it loses the child.
+        // Restore focus afterward, once the summary has a container in the collapsed layout.
+        if (row.Parent is not null)
+            _ui.TryEnqueue(DispatcherQueuePriority.Low, () => FocusCollapsedRun(header));
+    }
+
+    private void FocusCollapsedRun(FeedRow header)
+    {
+        if (header.IsExpanded || !Feed.Contains(header)) return;
+        FeedList.UpdateLayout();
+        FeedList.ScrollIntoView(header);
+        FeedList.UpdateLayout();
+        if (!FocusHeader()) FeedList.LayoutUpdated += OnLayoutUpdated;
+
+        bool FocusHeader() => FeedList.ContainerFromItem(header) is ListViewItem item && item.Focus(FocusState.Programmatic);
+
+        void OnLayoutUpdated(object? sender, object e)
+        {
+            if (header.IsExpanded || !Feed.Contains(header) || FocusHeader())
+                FeedList.LayoutUpdated -= OnLayoutUpdated;
+        }
     }
 
     private void UpdateStats()
@@ -167,8 +206,8 @@ public sealed partial class MainWindow : Window
         TodayValue.Text = _today.ToString(System.Globalization.CultureInfo.CurrentCulture);
         CharactersValue.Text = _characters.Count.ToString(System.Globalization.CultureInfo.CurrentCulture);
         LastSyncValue.Text = _lastSync is { } t ? Relative(DateTimeOffset.Now - t) : "Never";
-        FeedCount.Text = Feed.Count == 0 ? "" : $"{Feed.Count} shown";
-        EmptyState.Visibility = Feed.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        FeedCount.Text = _events.Count == 0 ? "" : $"{_events.Count} shown";
+        EmptyState.Visibility = _events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static string Relative(TimeSpan age) => age.TotalSeconds < 45 ? "Just now"
