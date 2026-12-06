@@ -46,7 +46,7 @@ SpanreedDB = {
 						["services"] = {
 							["trainer"] = true,
 						},
-						["t"] = 1764900012,
+						["t"] = 1764900031,
 						["type"] = "Humanoid",
 					},
 					[1250] = {
@@ -62,7 +62,7 @@ SpanreedDB = {
 							["repair"] = true,
 							["vendor"] = true,
 						},
-						["t"] = 1764900010,
+						["t"] = 1764900029,
 						["type"] = "Humanoid",
 					},
 					[299] = {
@@ -74,7 +74,7 @@ SpanreedDB = {
 						["seen"] = {
 							["37:83:130"] = 1,
 						},
-						["t"] = 1764900014,
+						["t"] = 1764900033,
 						["type"] = "Beast",
 					},
 				},
@@ -89,7 +89,7 @@ SpanreedDB = {
 								["skill"] = "Tailoring",
 								["skillRank"] = 50,
 								["step"] = true,
-								["t"] = 1764900013,
+								["t"] = 1764900032,
 							}, -- [1]
 							{
 								["category"] = "Pants",
@@ -99,7 +99,7 @@ SpanreedDB = {
 								["name"] = "Brown Linen Pants",
 								["skill"] = "Tailoring",
 								["skillRank"] = 30,
-								["t"] = 1764900013,
+								["t"] = 1764900032,
 							}, -- [2]
 							{
 								["category"] = "Frost",
@@ -107,10 +107,10 @@ SpanreedDB = {
 								["level"] = 10,
 								["name"] = "Frost Armor",
 								["rank"] = "Rank 2",
-								["t"] = 1764900013,
+								["t"] = 1764900032,
 							}, -- [3]
 						},
-						["t"] = 1764900013,
+						["t"] = 1764900032,
 						["viewer"] = "Veriwind-Horizon",
 					},
 				},
@@ -122,17 +122,17 @@ SpanreedDB = {
 								["limit"] = -1,
 								["price"] = 10,
 								["stack"] = 1,
-								["t"] = 1764900011,
+								["t"] = 1764900030,
 							},
 							[6270] = {
 								["available"] = 0,
 								["limit"] = 1,
 								["price"] = 200,
 								["stack"] = 1,
-								["t"] = 1764900011,
+								["t"] = 1764900030,
 							},
 						},
-						["t"] = 1764900011,
+						["t"] = 1764900030,
 					},
 				},
 			}, -- [1]
@@ -153,10 +153,10 @@ SpanreedDB = {
 		}, -- [1]
 		{
 			["apis"] = {
-				["C_Container.GetContainerItemInfo"] = false,
-				["C_Container.GetContainerNumSlots"] = false,
+				["C_Container.GetContainerItemInfo"] = true,
+				["C_Container.GetContainerNumSlots"] = true,
 				["C_GossipInfo.GetOptions"] = false,
-				["C_Item.GetItemInfo"] = false,
+				["C_Item.GetItemInfo"] = true,
 				["C_Map.GetBestMapForUnit"] = true,
 				["C_Map.GetMapInfo"] = false,
 				["C_Map.GetPlayerMapPosition"] = true,
@@ -226,7 +226,7 @@ SpanreedDB = {
 			["k"] = "money",
 			["money"] = 123956,
 			["seq"] = 3,
-			["t"] = 1764900005,
+			["t"] = 1764900011,
 		}, -- [3]
 		{
 			["c"] = "Veriwind-Horizon",
@@ -235,14 +235,14 @@ SpanreedDB = {
 			["k"] = "loot",
 			["name"] = "Linen Cloth",
 			["seq"] = 4,
-			["t"] = 1764900006,
+			["t"] = 1764900012,
 		}, -- [4]
 		{
 			["c"] = "Veriwind-Horizon",
 			["k"] = "quest_accepted",
 			["quest"] = 783,
 			["seq"] = 5,
-			["t"] = 1764900007,
+			["t"] = 1764900013,
 			["title"] = "A Threat Within",
 		}, -- [5]
 		{
@@ -250,13 +250,114 @@ SpanreedDB = {
 			["k"] = "logout",
 			["money"] = 123956,
 			["seq"] = 6,
-			["t"] = 1764900015,
+			["t"] = 1764900036,
 			["zone"] = "Elwynn Forest",
 		}, -- [6]
 	},
 	["id"] = "69323ca1ffffffff9474ba98",
+	["inventory"] = {
+		["Veriwind-Horizon"] = {
+			["bags"] = {
+				["items"] = {
+					[2589] = 20,
+					[6948] = 1,
+				},
+				["t"] = 1764900034,
+			},
+			["bank"] = {
+				["items"] = {
+					[2589] = 20,
+				},
+				["t"] = 1764900026,
+			},
+			["equipped"] = {
+				["items"] = {
+					[2489] = 1,
+					[2580] = 1,
+					[4245] = 1,
+				},
+				["t"] = 1764900035,
+			},
+		},
+	},
+	["items"] = {
+		[2580] = {
+			["bind"] = 2,
+			["class"] = 4,
+			["equip"] = "INVTYPE_CHEST",
+			["full"] = true,
+			["icon"] = 133770,
+			["level"] = 12,
+			["minLevel"] = 7,
+			["name"] = "Reinforced Linen Cape",
+			["price"] = 175,
+			["quality"] = 2,
+			["stack"] = 1,
+			["subclass"] = 1,
+			["subtype"] = "Cloth",
+			["t"] = 1764900010,
+			["type"] = "Armor",
+		},
+		[2589] = {
+			["bind"] = 0,
+			["class"] = 7,
+			["full"] = true,
+			["icon"] = 132889,
+			["level"] = 5,
+			["minLevel"] = 0,
+			["name"] = "Linen Cloth",
+			["price"] = 13,
+			["quality"] = 1,
+			["stack"] = 200,
+			["subclass"] = 5,
+			["subtype"] = "Cloth",
+			["t"] = 1764900006,
+			["type"] = "Tradeskill",
+		},
+		[2592] = {
+			["icon"] = 2692,
+			["name"] = "Wool Cloth",
+			["quality"] = 1,
+			["t"] = 1764900019,
+		},
+		[2770] = {
+			["icon"] = 2870,
+			["name"] = "Copper Ore",
+			["quality"] = 1,
+			["t"] = 1764900017,
+		},
+		[4306] = {
+			["bind"] = 0,
+			["class"] = 7,
+			["full"] = true,
+			["icon"] = 132905,
+			["level"] = 25,
+			["minLevel"] = 0,
+			["name"] = "Silk Cloth",
+			["price"] = 38,
+			["quality"] = 1,
+			["stack"] = 200,
+			["subclass"] = 5,
+			["subtype"] = "Cloth",
+			["t"] = 1764900016,
+			["type"] = "Tradeskill",
+		},
+		[6948] = {
+			["icon"] = 7048,
+			["name"] = "Hearthstone",
+			["quality"] = 1,
+			["t"] = 1764900007,
+		},
+	},
 	["nextSeq"] = 7,
 	["probed"] = "1:71309",
-	["savedAt"] = 1764900016,
+	["savedAt"] = 1764900037,
 	["schema"] = 1,
+	["warband"] = {
+		["by"] = "Veriwind-Horizon",
+		["items"] = {
+			[2592] = 10,
+		},
+		["t"] = 1764900022,
+	},
 }

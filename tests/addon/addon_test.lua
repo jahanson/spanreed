@@ -20,7 +20,11 @@ local SECRET = setmetatable({}, { __index = refuse, __tostring = refuse, __conca
 function issecretvalue(value) return rawequal(value, SECRET) end
 local rawtype = type
 function type(value) if rawequal(value, SECRET) then return "string" end return rawtype(value) end -- assumed: a secret keeps its type
-function UnitName(unit) return units[unit] and units[unit].name or "Veriwind" end
+local playerSurname
+function UnitName(unit)
+  if unit == "player" then return "Veriwind", playerSurname end
+  return units[unit] and units[unit].name or "Veriwind"
+end
 function UnitGUID(unit) if units[unit] then return units[unit].guid end return unit == "player" and "Player-4372-0ABCDEF0" or nil end
 function UnitClassification(unit) return units[unit] and units[unit].class or "normal" end
 function UnitCreatureType(unit) return units[unit] and units[unit].ctype or "Humanoid" end
@@ -117,6 +121,47 @@ local function nextFrame()
 end
 function print() end
 SlashCmdList = {}
+-- Bags, worn gear, the bank and item details, in the mainline shapes WoW Forever has: ContainerItemInfo tables
+-- from C_Container, the tabbed bank from C_Bank (character tabs are bags 6-14, warband tabs 15-23), and
+-- C_Item.GetItemInfo's positional returns. Silk Cloth starts outside the game's item cache.
+Enum = { BankType = { Character = 0, Guild = 1, Account = 2 }, BagIndex = { Characterbanktab = -2, Accountbanktab = -3 } }
+local function slotItem(id, name, count, quality) return { itemID = id, itemName = name, stackCount = count, quality = quality, iconFileID = 100 + id } end
+local containers = {
+  [0] = { size = 16, [1] = slotItem(2589, "Linen Cloth", 12, 1), [3] = slotItem(2589, "Linen Cloth", 8, 1), [4] = slotItem(6948, "Hearthstone", 1, 1) },
+  [1] = { size = 6, [2] = slotItem(4306, "Silk Cloth", 5, 1) },
+  [6] = { size = 28, [1] = slotItem(2770, "Copper Ore", 20, 1), [2] = slotItem(2589, "Linen Cloth", 20, 1) },
+  [15] = { size = 28, [1] = slotItem(2592, "Wool Cloth", 10, 1) },
+}
+C_Container = {
+  GetContainerNumSlots = function(bag) return containers[bag] and containers[bag].size or 0 end,
+  GetContainerItemInfo = function(bag, slot) return containers[bag] and containers[bag][slot] end,
+  ContainerIDToInventoryID = function(bag) assert(bag >= 1 and bag <= 5, "not an equippable bag"); return 30 + bag end,
+}
+local worn = { [5] = 2580, [16] = 2489, [31] = 4245 } -- chest, main hand, and a bag in the first bag slot
+function GetInventoryItemID(unit, slot) assert(unit == "player"); return worn[slot] end
+local cachedItems = {
+  [2589] = { "Linen Cloth", "link", 1, 5, 0, "Tradeskill", "Cloth", 200, "", 132889, 13, 7, 5, 0 },
+  [2580] = { "Reinforced Linen Cape", "link", 2, 12, 7, "Armor", "Cloth", 1, "INVTYPE_CHEST", 133770, 175, 4, 1, 2 },
+}
+local socketItems = { [-2] = {}, [-3] = {} }
+ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end }
+local itemRequests = {}
+C_Item = {
+  GetItemInfo = function(id) local i = cachedItems[id]; if i then return unpack(i) end end,
+  RequestLoadItemDataByID = function(id) itemRequests[#itemRequests + 1] = id end,
+  DoesItemExist = function(loc) return socketItems[loc.bag][loc.slot] ~= nil end,
+  GetItemID = function(loc) return socketItems[loc.bag][loc.slot] end,
+}
+local bankTypesViewable = { [0] = true, [2] = true }
+C_Bank = {
+  CanViewBank = function(bankType) return bankTypesViewable[bankType] == true end,
+  ShouldUsePlayerBagsInBank = function() return true end,
+  FetchNumPurchasedBankTabs = function(bankType) return bankType == Enum.BankType.Character and 2 or 1 end,
+  FetchPurchasedBankTabData = function(bankType)
+    if bankType == Enum.BankType.Character then return { { ID = 6, name = "Tab 1" }, { ID = 7, name = "Tab 2" } } end
+    if bankType == Enum.BankType.Account then return { { ID = 15, name = "Warband 1" } } end
+  end,
+}
 
 local function load()
   frames = {}
@@ -146,6 +191,45 @@ fire(f, "PLAYER_MONEY")
 fire(f, "CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:2589::::::::42:::::::|h[Linen Cloth]|h|rx2.", "Veriwind-Horizon")
 fire(f, "CHAT_MSG_LOOT", "Anna receives loot: |cffffffff|Hitem:2589::::::::42:::::::|h[Linen Cloth]|h|r.", "Ixchel-Horizon")
 fire(f, "QUEST_ACCEPTED", 5, 783)
+
+-- Inventory: bags at login, then the bank while it is open, then a bag change after it closes.
+fire(f, "BAG_UPDATE_DELAYED")
+local inv = SpanreedDB.inventory and SpanreedDB.inventory["Veriwind-Horizon"]
+check("bags: stacks of one item add up across slots", inv and inv.bags.items[2589] == 20 and inv.bags.items[6948] == 1
+  and inv.bags.items[4306] == 5)
+check("equipped: worn gear and the bag in a bag slot", inv and inv.equipped.items[2580] == 1 and inv.equipped.items[2489] == 1
+  and inv.equipped.items[4245] == 1)
+check("bank: nothing is read before the bank opens", inv and inv.bank == nil and SpanreedDB.warband == nil)
+local linen = SpanreedDB.items[2589]
+check("items: cached details from C_Item.GetItemInfo", linen and linen.full and linen.name == "Linen Cloth" and linen.quality == 1
+  and linen.level == 5 and linen.type == "Tradeskill" and linen.subtype == "Cloth" and linen.stack == 200 and linen.price == 13
+  and linen.class == 7 and linen.subclass == 5 and linen.equip == nil)
+check("items: an equip slot is kept", SpanreedDB.items[2580].equip == "INVTYPE_CHEST" and SpanreedDB.items[2580].minLevel == 7)
+local silk = SpanreedDB.items[4306]
+local requestedSilk = 0
+for _, id in ipairs(itemRequests) do if id == 4306 then requestedSilk = requestedSilk + 1 end end
+check("items: an uncached item keeps the slot's name and is requested once", silk and not silk.full and silk.name == "Silk Cloth"
+  and silk.quality == 1 and requestedSilk == 1)
+cachedItems[4306] = { "Silk Cloth", "link", 1, 25, 0, "Tradeskill", "Cloth", 200, "", 132905, 38, 7, 5, 0 }
+fire(f, "GET_ITEM_INFO_RECEIVED", 9999, true) -- an item another addon asked for
+fire(f, "GET_ITEM_INFO_RECEIVED", 4306, true)
+check("items: the details arrive once the game loads the item", SpanreedDB.items[4306].full and SpanreedDB.items[4306].price == 38
+  and SpanreedDB.items[9999] == nil)
+fire(f, "BANKFRAME_OPENED")
+check("bank: character tabs counted while open", inv.bank and inv.bank.items[2770] == 20 and inv.bank.items[2589] == 20)
+check("bank: the warband bank is the account's, noting who saw it", SpanreedDB.warband and SpanreedDB.warband.items[2592] == 10
+  and SpanreedDB.warband.by == "Veriwind-Horizon" and inv.bank.items[2592] == nil)
+fire(f, "BANKFRAME_CLOSED")
+containers[6][1] = nil
+containers[1][2] = nil
+fire(f, "BAG_UPDATE_DELAYED")
+check("bank: a closed bank keeps its last snapshot", inv.bank.items[2770] == 20)
+check("bags: a later scan replaces the bag snapshot", inv.bags.items[4306] == nil and inv.bags.items[2589] == 20)
+bankTypesViewable[2] = nil
+fire(f, "BANKFRAME_OPENED")
+check("bank: an emptied tab is seen again, and an unviewable warband bank keeps its snapshot",
+  inv.bank.items[2770] == nil and SpanreedDB.warband.items[2592] == 10)
+fire(f, "BANKFRAME_CLOSED")
 
 -- World catalog: a vendor, a trainer, a kill, the same corpse skinned, and units that must stay out.
 local wolf = "Creature-0-4372-0-11-299-00004A1B2C"
@@ -255,6 +339,47 @@ if outPath then
   ser(SpanreedDB, "", out)
   out[#out + 1] = "\n"
   local fh = assert(io.open(outPath, "w")); fh:write(table.concat(out)); fh:close()
+end
+
+do
+  local fetchTabs = C_Bank.FetchPurchasedBankTabData
+  local oldNpc = units.npc
+  units.npc = nil
+  local saved = inv.bank
+  C_Bank.FetchPurchasedBankTabData = function() return nil end
+  fire(f, "BANKFRAME_OPENED")
+  fire(f, "BANKFRAME_CLOSED")
+  check("bank: opening and closing before tabs arrive keeps the last complete scan", inv.bank == saved)
+  C_Bank.FetchPurchasedBankTabData = function() return { { ID = 6 } } end
+  fire(f, "BANKFRAME_OPENED")
+  check("bank: a partial tab list keeps the previous snapshot", inv.bank == saved)
+  C_Bank.FetchPurchasedBankTabData = fetchTabs
+  socketItems[-2][2] = 4245
+  fire(f, "BAG_CONTAINER_UPDATE")
+  check("bank: contents pending for a filled socket keep the previous snapshot", inv.bank == saved)
+  containers[7] = { size = 10, [1] = slotItem(2770, "Copper Ore", 7, 1) }
+  fire(f, "BANK_TABS_CHANGED", Enum.BankType.Character)
+  check("bank: tab updates count both a socketed bag and the stack inside it",
+    inv.bank.items[4245] == 1 and inv.bank.items[2770] == 7 and inv.bank.items[2589] == 20)
+  socketItems[-2][2], containers[7] = nil, nil
+  fire(f, "BAG_CONTAINER_UPDATE")
+  check("bank: removing a socketed bag accepts a genuinely empty socket",
+    inv.bank.items[4245] == nil and inv.bank.items[2770] == nil and inv.bank.items[2589] == 20)
+  local savedWarband = SpanreedDB.warband
+  bankTypesViewable[2] = true
+  C_PlayerInfo = { IsAccountBankEnabled = function() return false end }
+  containers[15][1].stackCount = 16
+  containers[6][2].stackCount = 17
+  fire(f, "BAG_CONTAINER_UPDATE")
+  check("bank: a disabled account bank preserves its snapshot while personal deposits update",
+    SpanreedDB.warband == savedWarband and inv.bank.items[2589] == 17)
+  C_PlayerInfo.IsAccountBankEnabled = function() return true end
+  fire(f, "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED")
+  check("bank: enabling the account bank lets the next update record its contents", SpanreedDB.warband.items[2592] == 16)
+  C_PlayerInfo, bankTypesViewable[2] = nil, nil
+  containers[6][2].stackCount, containers[15][1].stackCount = 20, 10
+  fire(f, "BANKFRAME_CLOSED")
+  units.npc = oldNpc
 end
 
 inCombat = true
@@ -484,6 +609,78 @@ check("character: without a realm the name stands alone", lastEvent("login").c =
 money = money + 5
 fire(f, "PLAYER_MONEY")
 check("character: later events keep the name alone", lastEvent("money").c == "Veriwind")
+do
+  -- The game can expose just the given name in the first return. The old given-name snapshot may have
+  -- belonged to either alt. Leave the journal alone and retire those counts when the new identity arrives.
+  playerSurname = "Winterwind"
+  RegionalUniqueNamesEnabled = function() return true end
+  GetNormalizedRealmName = function() return "Realm5PvE" end
+  SpanreedDB.inventory["Veriwind-Realm5PvE"] = { bank = { t = time(), items = { [2589] = 30 } } }
+  SpanreedDB.inventory["Other-Realm5PvE"] = { bank = { t = time(), items = { [2589] = 40 } } }
+  local priorLoot = lastEvent("loot")
+  local priorInfo = SpanreedDB.items[2589]
+  local oldData = cachedItems[2589]
+  cachedItems[2589] = nil
+  f = load()
+  fire(f, "ADDON_LOADED", "Spanreed")
+  fire(f, "PLAYER_LOGIN")
+  local winter = SpanreedDB.inventory["Veriwind Winterwind"]
+  local output = {}
+  ser(SpanreedDB.retiredInventory, "", output)
+  local retired = assert(loadstring("return " .. table.concat(output)))()
+  check("character: full regional identity ignores a synthetic realm and retires ambiguous holdings",
+    winter and winter.bags.items[2589] == 20 and winter.bank == nil and SpanreedDB.inventory.Veriwind == nil
+    and SpanreedDB.inventory["Veriwind-Realm5PvE"] == nil and SpanreedDB.inventory["Other-Realm5PvE"].bank.items[2589] == 40
+    and retired.Veriwind == true and retired["Veriwind-Realm5PvE"] == true and retired["Other-Realm5PvE"] == nil)
+  check("items: keep full persisted details while this session's cache loads", SpanreedDB.items[2589] == priorInfo)
+  cachedItems[2589] = { unpack(oldData) }
+  cachedItems[2589][1], cachedItems[2589][11] = "Toile de lin", 5
+  fire(f, "GET_ITEM_INFO_RECEIVED", 2589, true)
+  check("items: a later session refreshes an item's name and vendor price",
+    SpanreedDB.items[2589].name == "Toile de lin" and SpanreedDB.items[2589].price == 5)
+  cachedItems[2589] = oldData
+  local loot = "You receive loot: |cffffffff|Hitem:2589::::::::42:::::::|h[Linen Cloth]|h|rx2."
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind Sunwind")
+  check("loot: ignore a different character with the same given name", lastEvent("loot") == priorLoot)
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind Winterwind-Realm5PvE")
+  check("loot: a realm-qualified regional sender credits the correct alt", lastEvent("loot").c == "Veriwind Winterwind")
+  playerSurname = nil
+  containers[0][1].stackCount = 4
+  f = load()
+  fire(f, "ADDON_LOADED", "Spanreed")
+  fire(f, "PLAYER_LOGIN")
+  check("character: an unavailable regional surname does not recreate ambiguous inventory",
+    SpanreedDB.inventory.Veriwind == nil and SpanreedDB.inventory["Veriwind-Realm5PvE"] == nil)
+  local beforeSurname = lastEvent("loot")
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind", "", "", "", "", 0, 0, "", 0, 11, UnitGUID("player"))
+  local guidLoot = lastEvent("loot")
+  check("loot: a matching sender GUID records loot before the surname is known",
+    guidLoot ~= beforeSurname and guidLoot.c == "Veriwind" and guidLoot.item == 2589 and guidLoot.count == 2)
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind")
+  check("loot: a given name alone records nothing before the surname is known", lastEvent("loot") == guidLoot)
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind", "", "", "", "", 0, 0, "", 0, 14, "Player-other")
+  check("loot: another sender's GUID records nothing before the surname is known", lastEvent("loot") == guidLoot)
+  GetUnitName = function() return "Veriwind Sunwind" end
+  fire(f, "BAG_UPDATE_DELAYED")
+  local sun = SpanreedDB.inventory["Veriwind Sunwind"]
+  check("character: two alts sharing a given name have independent counts",
+    sun and sun.bags.items[2589] == 12 and winter.bags.items[2589] == 20)
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind", "", "", "", "", 0, 0, "", 0, 12, UnitGUID("player"))
+  local myLoot = lastEvent("loot")
+  check("loot: a matching sender GUID credits an abbreviated sender", myLoot.c == "Veriwind Sunwind")
+  check("loot: resolving the surname preserves the original event label", guidLoot.c == "Veriwind")
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind Sunwind", "", "", "", "", 0, 0, "", 0, 13, "Player-other")
+  check("loot: a different sender GUID takes precedence over the displayed name", lastEvent("loot") == myLoot)
+  GetNormalizedRealmName = function() return "" end
+  RegionalUniqueNamesEnabled = function() return false end
+  playerSurname = "Elsewhere"
+  f = load()
+  fire(f, "ADDON_LOADED", "Spanreed")
+  fire(f, "PLAYER_LOGIN")
+  check("character: a temporarily blank conventional realm never treats a realm return as a surname",
+    lastEvent("login").c == "Veriwind")
+  playerSurname, GetUnitName, RegionalUniqueNamesEnabled, containers[0][1].stackCount = nil, nil, nil, 12
+end
 -- An empty normalized name falls back to the display name, without its spaces.
 GetRealmName = function() return "Argent Dawn" end
 f = load()

@@ -4,21 +4,28 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Spanreed.Core;
+using Spanreed.Core.Items;
 using Spanreed.Core.Sync;
 using Spanreed.Core.Updates;
 using Spanreed.Core.Wow;
 using Windows.Graphics;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace Spanreed.App;
 
 public sealed partial class MainWindow : Window
 {
     private const int FeedLimit = 500;
+    private const string SyncError = "Couldn't sync";
+    private const string ItemSearchError = "Couldn't search items";
+    private const string ItemDetailError = "Couldn't load item details";
     private readonly SyncEngine _engine;
     private readonly DispatcherQueue _ui;
     private readonly DispatcherQueueTimer _clock;
     private readonly DispatcherQueueTimer _updateTimer;
+    private readonly DispatcherQueueTimer _searchTimer;
     private readonly SpanreedPaths _paths = SpanreedPaths.Default();
     private readonly ReleaseFeed _releases = new(new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
     // One update operation at a time: a check and an Install click must not fetch or copy the same files at once.
@@ -31,9 +38,17 @@ public sealed partial class MainWindow : Window
     private DateTimeOffset? _lastSync;
     private int _today;
     private bool _started;
+    // Items view: newer searches and detail loads win over slower older ones.
+    private bool _showingItems;
+    private bool _refreshingItems;
+    private bool _focusItemResult;
+    private int _searchVersion;
+    private int _detailVersion;
+    private long? _selectedItemId;
 
     public ObservableCollection<FeedRow> Feed { get; } = [];
     public ObservableCollection<InstallItem> Installs { get; } = [];
+    public ObservableCollection<ItemRow> ItemResults { get; } = [];
 
     public MainWindow()
     {
@@ -68,12 +83,18 @@ public sealed partial class MainWindow : Window
         _updateTimer = _ui.CreateTimer();
         _updateTimer.Interval = TimeSpan.FromHours(6);
         _updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
+        _searchTimer = _ui.CreateTimer();
+        _searchTimer.Interval = TimeSpan.FromMilliseconds(180);
+        _searchTimer.IsRepeating = false;
+        _searchTimer.Tick += async (_, _) => await RefreshItemsAsync();
+        ViewSelector.SelectedItem = FeedTab;
 
         Activated += OnFirstActivated;
         Closed += (_, _) =>
         {
             _clock.Stop();
             _updateTimer.Stop();
+            _searchTimer.Stop();
             _engine.Dispose();
         };
     }
@@ -141,15 +162,18 @@ public sealed partial class MainWindow : Window
         RefreshFeed();
         if (result.UploadError is { } error)
             ShowNotice(InfoBarSeverity.Warning, "Upload failed", $"{error}. Events stay in the addon until the endpoint accepts them.");
-        else if (result.NewEvents.Count > 0 || result.CatalogGenerations > 0)
+        else if (result.NewEvents.Count > 0 || result.CatalogGenerations > 0 || result.ItemChanges > 0)
         {
-            var parts = new List<string>(2);
+            var parts = new List<string>(3);
             if (result.NewEvents.Count > 0)
                 parts.Add($"Synced {result.NewEvents.Count} new event{(result.NewEvents.Count == 1 ? "" : "s")} from {result.Account}. Acknowledged through #{result.Ack}.");
             if (result.CatalogGenerations > 0)
                 parts.Add($"Merged {result.CatalogGenerations} catalog session{(result.CatalogGenerations == 1 ? "" : "s")} ({_engine.Catalog.Npcs.Count} NPCs known).");
+            if (result.ItemChanges > 0)
+                parts.Add($"Updated {result.ItemChanges} item{(result.ItemChanges == 1 ? "" : "s")}.");
             StatusDetail.Text = string.Join(" ", parts);
         }
+        if (result.ItemViewChanged && _showingItems) RefreshItemsAndDetail();
         UpdateStats();
     }
 
@@ -206,11 +230,188 @@ public sealed partial class MainWindow : Window
         TodayValue.Text = _today.ToString(System.Globalization.CultureInfo.CurrentCulture);
         CharactersValue.Text = _characters.Count.ToString(System.Globalization.CultureInfo.CurrentCulture);
         LastSyncValue.Text = _lastSync is { } t ? Relative(DateTimeOffset.Now - t) : "Never";
-        FeedCount.Text = _events.Count == 0 ? "" : $"{_events.Count} shown";
-        EmptyState.Visibility = _events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        FeedCount.Text = _showingItems || _events.Count == 0 ? "" : $"{_events.Count} shown";
+        EmptyState.Visibility = !_showingItems && _events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static string Relative(TimeSpan age) => age.TotalSeconds < 45 ? "Just now"
+    private void ViewSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        _showingItems = sender.SelectedItem == ItemsTab;
+        ItemsView.Visibility = _showingItems ? Visibility.Visible : Visibility.Collapsed;
+        FeedList.Visibility = _showingItems ? Visibility.Collapsed : Visibility.Visible;
+        UpdateStats();
+        _focusItemResult = false;
+        if (_showingItems) RefreshItemsAndDetail();
+        else
+        {
+            _searchTimer.Stop();
+            _searchVersion++;
+        }
+    }
+
+    private void FindItems_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        ViewSelector.SelectedItem = ItemsTab;
+        ItemSearchBox.Focus(FocusState.Keyboard);
+        ItemSearchBox.SelectAll();
+    }
+
+    private void ItemSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        // Invalidate the old request now, even if it finishes before the debounce timer fires.
+        _searchVersion++;
+        _focusItemResult = false;
+        _searchTimer.Stop();
+        _searchTimer.Start();
+    }
+
+    private void ItemSearchBox_LostFocus(object sender, RoutedEventArgs e) => _focusItemResult = false;
+
+    private void ItemSearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Down or VirtualKey.Enter)
+        {
+            e.Handled = true;
+            _focusItemResult = true;
+            _ = RefreshItemsAsync();
+        }
+        else if (e.Key == VirtualKey.Escape && ItemSearchBox.Text.Length > 0)
+        {
+            ItemSearchBox.Text = "";
+            e.Handled = true;
+        }
+    }
+
+    private void HeldOnlyBox_Changed(object sender, RoutedEventArgs e)
+    {
+        _focusItemResult = false;
+        _ = RefreshItemsAsync();
+    }
+
+    private void RefreshItemsAndDetail()
+    {
+        _ = RefreshItemsAsync();
+        if (_selectedItemId is long shown) _ = ShowItemAsync(shown, scrollToTop: false);
+    }
+
+    private async Task RefreshItemsAsync()
+    {
+        _searchTimer.Stop();
+        int version = ++_searchVersion;
+        var query = ItemSearchBox.Text.Trim();
+        bool heldOnly = HeldOnlyBox.IsChecked == true;
+        ItemSearchResult result;
+        try
+        {
+            result = await Task.Run(() => _engine.SearchItemsAsync(query, heldOnly));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (version != _searchVersion) return;
+            _focusItemResult = false;
+            _selectedItemId = null;
+            ItemResults.Clear();
+            ShowItemDetail(null);
+            ItemsCount.Text = "";
+            ItemsEmpty.Text = "Search is unavailable.";
+            ItemsEmpty.Visibility = Visibility.Visible;
+            ShowItemStorageError(ItemSearchError, e);
+            return;
+        }
+        if (version != _searchVersion) return;
+        if (Notice.Title == ItemSearchError) Notice.IsOpen = false;
+
+        _refreshingItems = true;
+        try
+        {
+            ItemResults.Clear();
+            foreach (var hit in result.Hits) ItemResults.Add(new ItemRow(hit));
+            if (_selectedItemId is long id && ItemResults.FirstOrDefault(r => r.Id == id) is { } selected)
+                ItemList.SelectedItem = selected;
+        }
+        finally
+        {
+            _refreshingItems = false;
+        }
+        // The details follow the list: an item the search filtered out is no longer shown.
+        if (_selectedItemId is long kept && !ItemResults.Any(r => r.Id == kept))
+        {
+            _selectedItemId = null;
+            ShowItemDetail(null);
+        }
+
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var count = result.Total > result.Hits.Count ? $"{result.Hits.Count.ToString(culture)} of {result.Total.ToString("N0", culture)}"
+            : result.Total == 1 ? "1 item" : $"{result.Total.ToString("N0", culture)} items";
+        // Without a query the list is in the order items were last seen, newest first.
+        ItemsCount.Text = query.Length == 0 && result.Total > 1 ? $"{count}, recent first" : count;
+        ItemsEmpty.Text = query.Length > 0 ? $"No item matches \u201c{query}\u201d."
+            : heldOnly ? "None of your characters has an item recorded yet."
+            : "No items yet. Update the addon, then /reload or log out in game. Bags, gear and the bank show up after the next save.";
+        ItemsEmpty.Visibility = ItemResults.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_focusItemResult)
+        {
+            _focusItemResult = false;
+            if (ItemResults.Count == 0) return;
+            if (ItemList.SelectedIndex < 0) ItemList.SelectedIndex = 0;
+            ItemList.ScrollIntoView(ItemList.SelectedItem);
+            ItemList.UpdateLayout();
+            (ItemList.ContainerFromIndex(ItemList.SelectedIndex) as ListViewItem)?.Focus(FocusState.Keyboard);
+        }
+    }
+
+    private void ItemList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_refreshingItems || ItemList.SelectedItem is not ItemRow row || row.Id == _selectedItemId) return;
+        _selectedItemId = row.Id;
+        _ = ShowItemAsync(row.Id, scrollToTop: true);
+    }
+
+    private async Task ShowItemAsync(long id, bool scrollToTop)
+    {
+        int version = ++_detailVersion;
+        ItemView? view;
+        try
+        {
+            view = await Task.Run(() => _engine.GetItemAsync(id));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (version != _detailVersion || !_showingItems) return;
+            if (ItemDetailHost.Content is not ItemDetailModel shown || shown.Id != id) ShowItemDetail(null);
+            ShowItemStorageError(ItemDetailError, e);
+            return;
+        }
+        if (version != _detailVersion) return;
+        if (Notice.Title == ItemDetailError) Notice.IsOpen = false;
+        ShowItemDetail(view);
+        if (scrollToTop) ItemDetailScroll.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private void ShowItemStorageError(string title, Exception error)
+    {
+        ShowNotice(InfoBarSeverity.Warning, title, $"Check read and write access to the Spanreed data folder, then retry. {error.Message}");
+        var retry = new Button { Content = "Retry" };
+        retry.Click += (_, _) =>
+        {
+            Notice.IsOpen = false;
+            if (_showingItems) RefreshItemsAndDetail();
+            else ViewSelector.SelectedItem = ItemsTab;
+        };
+        Notice.ActionButton = retry;
+    }
+
+    // The template draws its empty scaffolding even without content, so the host collapses instead.
+    private void ShowItemDetail(ItemView? view)
+    {
+        if (view is null) _detailVersion++;
+        ItemDetailHost.Content = view is null ? null : new ItemDetailModel(view);
+        ItemDetailHost.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
+        ItemDetailEmpty.Visibility = view is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string Relative(TimeSpan age) => age.TotalMinutes < 1 ? "Just now"
         : age.TotalMinutes < 60 ? $"{(int)age.TotalMinutes} min ago"
         : $"{(int)age.TotalHours} h ago";
 
@@ -220,8 +421,14 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Run(() => _engine.RescanAsync());
+            if (Notice.Title == SyncError) Notice.IsOpen = false;
             _lastSync = DateTimeOffset.Now;
             UpdateStats();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowNotice(InfoBarSeverity.Warning, SyncError,
+                $"Check that Spanreed can access the file, then select Sync now to try again. {ex.Message}");
         }
         finally
         {

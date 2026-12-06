@@ -7,6 +7,40 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+### Added
+
+- An Items page beside the live feed (Ctrl+F) searches every item the addon has seen by name, type or item
+  ID ("2589" or "#2589"). Each item shows how many your characters and the warband bank have now and
+  where, its details and sell price, the NPCs that dropped it and the vendors that sell it (from the world
+  catalog), and a history of looted counts and count changes. "Only items I have" hides items nobody holds.
+- The item database is kept in `items.json` beside the journal. It merges the addon's inventory snapshots
+  (bags, equipped gear, bank and warband bank) and loot events. On first start it reads journal events in
+  the background. Bags, gear and the bank need the next addon release.
+
+### Verification
+
+- The C# harness covers reading the addon's inventory output, snapshot merging (a place's first scan is its
+  baseline, newer scans record each change, older or repeated scans change nothing), the history limit,
+  loot totals without double counting across restarts, the shared warband bank, details, search ranking,
+  ID search, item sources, and filling a new database from the journal. Each check was confirmed to fail
+  against a deliberately broken version of the code it tests.
+- Regression tests cover retrying an item save before acknowledging loot, replaying interleaved journal
+  entries, dating items consumed before logout, and retiring ambiguous holdings from the preview.
+- The maintainer reported separate personal banks on Forever. A desktop sync test checks independent bank
+  updates from two synthetic named account folders. Shared-bank grouping across Retail licenses still
+  needs live verification.
+- The Windows UI test in `tests/app/Test-ItemSearch.ps1` checks that search stays open when the database
+  is locked and that Retry recovers the same query after a blocked journal replay. It also checks that
+  clicking Sync now again after unlocking storage recovers loot from the journal and inventory from an
+  unchanged game save. Other checks cover keyboard navigation, live vendor and scan-time updates, and
+  a 1,000-item result count at minimum window width.
+- The Windows UI test checks that rare and epic names retain at least 4.5:1 contrast against their
+  rendered row backgrounds. On selected rows, rare measured 4.77:1 and epic measured 4.78:1.
+- Checked on screen on Windows with a demo game folder and two saves of demo data: the item list and
+  search, ID and no-match searches, the held-only filter, the details with history and sources after a live
+  save, an item without details, quality colors, keyboard focus from the search box, and the minimum
+  window size, including scrolling the details.
+
 ## [0.2.4] - 2026-12-06
 
 ### Changed

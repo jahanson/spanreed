@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using Spanreed.Core.Catalog;
+using Spanreed.Core.Items;
 using Spanreed.Core.Wow;
 
 namespace Spanreed.Core.Sync;
@@ -14,13 +15,19 @@ public sealed record IngestResult(
     int WaitingInFile,
     long Ack,
     string? UploadError,
-    int CatalogGenerations = 0);
+    int CatalogGenerations = 0,
+    int ItemChanges = 0)
+{
+    /// <summary>Refresh the item list and detail, including timestamps and catalog sources.</summary>
+    public bool ItemViewChanged { get; init; }
+}
 
 /// <summary>
 /// Watches every install's WTF\Account\*\SavedVariables\Spanreed.lua. WoW rewrites that file at
 /// /reload, logout and disconnect; each rewrite is read, new events go to the journal (and the
-/// endpoint, if set), world catalog generations are merged into catalog.json, and Spanreed_Link is
-/// rewritten with the acknowledged sequence number and catalog generation.
+/// endpoint, if set), world catalog generations are merged into catalog.json, inventories, item details and
+/// loot into items.json, and Spanreed_Link is rewritten with the acknowledged sequence number and catalog
+/// generation.
 /// </summary>
 public sealed class SyncEngine : IDisposable
 {
@@ -35,6 +42,9 @@ public sealed class SyncEngine : IDisposable
     private readonly List<FileSystemWatcher> _watchers = [];
     private SpanreedState _state;
     private readonly WorldCatalog _catalog;
+    private ItemDatabase? _items;
+    private bool _itemsDirty;
+    private bool _itemViewChanged;
 
     public SyncEngine(SpanreedPaths paths, HttpClient? http = null)
     {
@@ -46,11 +56,38 @@ public sealed class SyncEngine : IDisposable
         Settings = paths.LoadSettings();
     }
 
+    // All callers hold the ingestion gate. An interrupted load can be retried from disk, and journal
+    // appends cannot race the first replay. The window can be created before any journal files are read.
+    private async Task<ItemDatabase> GetItemsUnderGateAsync(CancellationToken ct) =>
+        _items ??= await Task.Run(() =>
+        {
+            if (_paths.LoadItems() is { } existing) return existing;
+            var items = new ItemDatabase();
+            if (items.MergeLoot(_journal.ReadAll(ct)).Modified) _paths.SaveItems(items);
+            return items;
+        }, ct).ConfigureAwait(false);
+
     public SpanreedSettings Settings { get; }
     public Journal Journal => _journal;
     /// <summary>The merged world catalog. Read it only from an <see cref="Ingested"/> handler or while idle.</summary>
     public WorldCatalog Catalog => _catalog;
     public IReadOnlyList<WowInstall> Installs { get; private set; } = [];
+
+    /// <summary>Searches the item database; safe to call from any thread.</summary>
+    public async Task<ItemSearchResult> SearchItemsAsync(string? query, bool heldOnly = false, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try { return ItemSearch.Search(await GetItemsUnderGateAsync(ct).ConfigureAwait(false), query, heldOnly); }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>Everything known about one item, with its catalog sources; safe to call from any thread.</summary>
+    public async Task<ItemView?> GetItemAsync(long id, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try { return ItemSearch.View(await GetItemsUnderGateAsync(ct).ConfigureAwait(false), id, _catalog); }
+        finally { _gate.Release(); }
+    }
 
     public event Action<IngestResult>? Ingested;
     public event Action<string>? Problem;
@@ -84,6 +121,10 @@ public sealed class SyncEngine : IDisposable
             watcher.EnableRaisingEvents = true;
             _watchers.Add(watcher);
         }
+        // Watchers stay active if the first journal replay fails. A later game save can retry it.
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try { await GetItemsUnderGateAsync(ct).ConfigureAwait(false); }
+        finally { _gate.Release(); }
         await RescanAsync(ct).ConfigureAwait(false);
     }
 
@@ -150,14 +191,28 @@ public sealed class SyncEngine : IDisposable
 
             long journaled = _state.Journaled.GetValueOrDefault(file.Source);
             var fresh = file.Events.Where(e => e.Seq > journaled).ToList();
-            _journal.Append(fresh);
-            if (fresh.Count > 0) _state.Journaled[file.Source] = fresh[^1].Seq;
-            _state.SourceInstall[file.Source] = install.FlavorPath;
+
+            // Keep the dirty flag through a failed write. A retry of the same file sees the watermarks
+            // already in memory and must persist them before either sync or installation can publish an ack.
+            var database = await GetItemsUnderGateAsync(ct).ConfigureAwait(false);
+            var items = database.Merge(file.Source, account, install.Flavor, file.Inventory, file.Events);
+            _itemsDirty |= items.Modified;
+            _itemViewChanged |= _itemsDirty;
+            if (_itemsDirty)
+            {
+                _paths.SaveItems(database);
+                _itemsDirty = false;
+            }
 
             // The catalog file holds its own watermark, so it is saved before the link tells the addon to
             // drop what was merged.
             int catalogGenerations = _catalog.MergeFrom(file.Source, file.Catalog);
+            _itemViewChanged |= catalogGenerations > 0;
             if (catalogGenerations > 0) _paths.SaveCatalog(_catalog);
+
+            _journal.Append(fresh);
+            if (fresh.Count > 0) _state.Journaled[file.Source] = fresh[^1].Seq;
+            _state.SourceInstall[file.Source] = install.FlavorPath;
 
             string? uploadError = null;
             if (!string.IsNullOrWhiteSpace(Settings.Endpoint))
@@ -169,7 +224,9 @@ public sealed class SyncEngine : IDisposable
                 AddonFiles.WriteLink(install, acks, DateTimeOffset.UtcNow, CatalogAcksFor(install));
 
             var result = new IngestResult(install, account, file.Source, fresh,
-                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError, catalogGenerations);
+                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError, catalogGenerations, items.Items)
+            { ItemViewChanged = _itemViewChanged };
+            _itemViewChanged = false;
             Ingested?.Invoke(result);
             return result;
         }

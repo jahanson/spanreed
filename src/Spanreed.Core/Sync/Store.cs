@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Spanreed.Core.Catalog;
+using Spanreed.Core.Items;
 
 namespace Spanreed.Core.Sync;
 
@@ -36,6 +37,7 @@ public sealed class SpanreedPaths(string root)
     public string StateFile => Path.Combine(Root, "state.json");
     public string SettingsFile => Path.Combine(Root, "settings.json");
     public string CatalogFile => Path.Combine(Root, "catalog.json");
+    public string ItemsFile => Path.Combine(Root, "items.json");
 
     public static SpanreedPaths Default() =>
         new(Environment.GetEnvironmentVariable("SPANREED_HOME") is { Length: > 0 } home
@@ -46,19 +48,24 @@ public sealed class SpanreedPaths(string root)
     public void SaveState(SpanreedState state) => Save(StateFile, state, StoreJson.Default.SpanreedState);
     public SpanreedSettings LoadSettings() => Load(SettingsFile, StoreJson.Default.SpanreedSettings) ?? new();
     public void SaveSettings(SpanreedSettings settings) => Save(SettingsFile, settings, StoreJson.Default.SpanreedSettings);
-    public WorldCatalog LoadCatalog()
+    public WorldCatalog LoadCatalog() => LoadOrSetAside(CatalogFile, CatalogJson.Default.WorldCatalog) ?? new();
+    public void SaveCatalog(WorldCatalog catalog) => Save(CatalogFile, catalog, CatalogJson.Default.WorldCatalog);
+    /// <summary>The item database, or null when there is none yet (or it was unreadable and set aside).</summary>
+    public ItemDatabase? LoadItems() => LoadOrSetAside(ItemsFile, ItemsJson.Default.ItemDatabase);
+    public void SaveItems(ItemDatabase items) => Save(ItemsFile, items, ItemsJson.Default.ItemDatabase);
+
+    private static T? LoadOrSetAside<T>(string path, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) where T : class
     {
-        if (!File.Exists(CatalogFile)) return new();
-        try { return JsonSerializer.Deserialize(File.ReadAllBytes(CatalogFile), CatalogJson.Default.WorldCatalog) ?? new(); }
+        if (!File.Exists(path)) return null;
+        try { return JsonSerializer.Deserialize(File.ReadAllBytes(path), info); }
         catch (JsonException)
         {
-            // Set an unreadable catalog aside rather than overwrite it with an empty one at the next save.
+            // Set an unreadable file aside rather than overwrite it with an empty one at the next save.
             var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
-            File.Move(CatalogFile, CatalogFile + ".unreadable-" + stamp, overwrite: true);
-            return new();
+            File.Move(path, path + ".unreadable-" + stamp, overwrite: true);
+            return null;
         }
     }
-    public void SaveCatalog(WorldCatalog catalog) => Save(CatalogFile, catalog, CatalogJson.Default.WorldCatalog);
 
     private static T? Load<T>(string path, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) where T : class
     {

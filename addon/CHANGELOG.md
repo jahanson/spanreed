@@ -8,6 +8,27 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ## [Unreleased]
 
+### Added
+
+- The addon records what each character carries, for the app's item database (`SpanreedDB.inventory`):
+  the bags (with the keyring and reagent bag), equipped gear, and the bags in the bag slots. It scans at
+  login, at logout and whenever bags or gear change. Forever holdings use the character's full name,
+  including the surname. At the bank, the addon records the character's bank tabs, the bags installed
+  in their sockets, and the warband bank on clients where the game enables it. Opening a personal bank
+  on Forever still records that character's items. A complete scan replaces the previous snapshot.
+- Item details (name, quality, item level, required level, type and subtype, stack size, equip slot, icon,
+  sell price and binding) are saved in `SpanreedDB.items` for every item seen in bags, gear or loot. When
+  the game has not cached an item yet, the addon asks it to load the item and fills in the details when
+  they arrive. The addon refreshes details on the first sighting in each session.
+
+### Verification
+
+- The Lua 5.1 addon test covers bags, gear and bag slots, uncached items filled in later, the bank and
+  warband bank only while the bank is open, rescans replacing old snapshots, and a warband bank the
+  character cannot view. It also covers loot credited by the sender's GUID before the surname is known,
+  and none by a given name alone. The bag, bank and item functions and events were checked against
+  Forever's UI source (1.60.1.71309). Not yet run in the real game.
+
 ## [0.2.2] - 2026-12-05
 
 ### Changed

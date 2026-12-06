@@ -277,6 +277,9 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     finally { temp.Delete(recursive: true); }
 }
 
+// --- Item database and search ------------------------------------------------------------
+await ItemTests.RunAsync(Check, Fixture("addon-output.lua"));
+
 // --- product.db ----------------------------------------------------------------------------
 {
     var db = new ProtoWriter();
