@@ -584,16 +584,40 @@ function handlers.ADDON_LOADED(name)
   openGeneration()
 end
 
+-- A UI reload (/spanreed sync, /reload, or anything else that calls ReloadUI) ends the addon's session but not
+-- the player's. It is recorded as one "reload" event instead of a logout followed by a login.
+local reloading -- "sync" or "reload" once ReloadUI has been called
+local loggedIn
+if hooksecurefunc then hooksecurefunc("ReloadUI", function() reloading = reloading or "reload" end) end
+
+local function pushLogin()
+  loggedIn = true
+  local _, class = UnitClass("player")
+  push("login", { level = UnitLevel("player"), class = class, money = lastMoney, zone = zoneName(), map = mapId() })
+end
+
 function handlers.PLAYER_LOGIN()
   me = character()
   lastMoney = GetMoney()
-  local _, class = UnitClass("player")
-  push("login", { level = UnitLevel("player"), class = class, money = lastMoney, zone = zoneName(), map = mapId() })
+  local reloaded = db.reloading
+  db.reloading = nil
+  if not reloaded then pushLogin() end
   if db.probed ~= probeKey() then probe() end
 end
 
+function handlers.PLAYER_ENTERING_WORLD(isInitialLogin)
+  -- A fresh login is always recorded, even if a reload was written but never happened.
+  if isInitialLogin and not loggedIn then pushLogin() end
+end
+
 function handlers.PLAYER_LOGOUT()
-  push("logout", { money = GetMoney(), zone = zoneName() })
+  if reloading then
+    push("reload", { sync = reloading == "sync" or nil, money = GetMoney(), zone = zoneName() })
+    db.reloading = true
+  else
+    push("logout", { money = GetMoney(), zone = zoneName() })
+    db.reloading = nil
+  end
   db.savedAt = time()
 end
 
@@ -675,6 +699,7 @@ SlashCmdList.SPANREED = function(msg)
   msg = (msg or ""):lower()
   if msg == "sync" then
     -- A reload makes the game write SpanreedDB now, so the client syncs without logging out.
+    reloading = "sync"
     ReloadUI()
   elseif msg == "probe" then
     if not db then return end

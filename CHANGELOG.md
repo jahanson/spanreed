@@ -7,6 +7,11 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+### Added
+
+- The feed shows a `/spanreed sync` as "Synced" and any other UI reload as "Reloaded the UI", with the zone
+  and gold, instead of "Logged out" and "Logged in". Reloads recorded by earlier addons still show as both.
+
 ## [0.2.1] - 2026-12-05
 
 ### Fixed

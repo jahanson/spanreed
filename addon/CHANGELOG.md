@@ -8,6 +8,12 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ## [Unreleased]
 
+### Changed
+
+- A UI reload is recorded as one `reload` event instead of a logout followed by a login. `/spanreed sync`
+  marks it with `sync = true`; `/reload`, or any other call to `ReloadUI`, records it without the mark. A
+  real logout is still a `logout`, and a fresh login is always recorded.
+
 ## [0.2.1] - 2026-12-05
 
 ### Fixed

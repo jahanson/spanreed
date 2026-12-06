@@ -94,7 +94,12 @@ function GetLootSourceInfo(slot)
 end
 C_QuestLog = { GetTitleForQuestID = function(id) return id == 783 and "A Threat Within" or nil end }
 function Ambiguate(name) return (name:gsub("%-.*$", "")) end
-function ReloadUI() end
+local reloads = 0
+function ReloadUI() reloads = reloads + 1 end
+function hooksecurefunc(name, hook)
+  local original = _G[name]
+  _G[name] = function(...) original(...); hook(...) end
+end
 function print() end
 SlashCmdList = {}
 
@@ -467,6 +472,38 @@ fire(f, "PLAYER_LOGIN")
 check("character: an empty normalized realm falls back to the realm name", lastEvent("login").c == "Veriwind-ArgentDawn")
 GetNormalizedRealmName = function() return "Horizon" end
 GetRealmName = function() return "Horizon" end
+
+-- A UI reload is one "reload" event, never a logout followed by a login. /spanreed sync marks it as a sync.
+local function session(isInitialLogin)
+  f = load()
+  fire(f, "ADDON_LOADED", "Spanreed")
+  fire(f, "PLAYER_LOGIN")
+  fire(f, "PLAYER_ENTERING_WORLD", isInitialLogin, not isInitialLogin)
+end
+local function last() return SpanreedDB.events[#SpanreedDB.events] end
+session(true)
+local login = lastEvent("login")
+SlashCmdList.SPANREED("sync")
+check("sync: /spanreed sync reloads the UI", reloads == 1)
+fire(f, "PLAYER_LOGOUT")
+check("sync: the reload is recorded as a sync, not a logout", last().k == "reload" and last().sync == true
+  and last().zone == "Elwynn Forest" and last().money == money)
+session(false)
+check("sync: the session after the reload records no login", lastEvent("login") == login and last().k == "reload")
+ReloadUI() -- /reload, or another addon reloading the UI
+fire(f, "PLAYER_LOGOUT")
+check("reload: a plain reload is a reload without the sync mark", last().k == "reload" and last().sync == nil)
+session(false)
+fire(f, "PLAYER_LOGOUT")
+check("logout: quitting after reloads is still a logout", last().k == "logout")
+session(true)
+check("login: the next game session records its login", last().k == "login" and lastEvent("login") ~= login)
+-- A reload that was written but never happened must not hide the next real login.
+login = lastEvent("login")
+ReloadUI()
+fire(f, "PLAYER_LOGOUT")
+session(true)
+check("login: a fresh login is recorded even after an unfinished reload", lastEvent("login") ~= login and last().k == "login")
 
 -- Upgrade an existing flat v1 catalog before collecting any new observations.
 SpanreedDB = { id = "previous", catalog = { v = 1, gen = 1, vendor = { [1250] = { items = { [6270] = { limit = 1 } } } } } }

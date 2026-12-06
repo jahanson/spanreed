@@ -12,6 +12,7 @@ public static class EventFormatter
     {
         "login" => new("Logged in", Join($"Level {e.Number("level")}", e.Text("zone"), Money(e.Number("money"))), ""),
         "logout" => new("Logged out", Join(e.Text("zone"), Money(e.Number("money"))), ""),
+        "reload" => new(e.Data.TryGetProperty("sync", out var sync) && sync.ValueKind == JsonValueKind.True ? "Synced" : "Reloaded the UI", Join(e.Text("zone"), Money(e.Number("money"))), ""),
         "money" => new(SignedMoney(e.Number("delta") ?? 0), $"Now {Money(e.Number("money"))}", ""),
         "zone" => new($"Entered {e.Text("zone") ?? "a new zone"}", e.Number("map") is long map ? $"Map {map}" : "", ""),
         "level" => new($"Reached level {e.Number("level")}", "", ""),
