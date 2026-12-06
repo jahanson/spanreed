@@ -7,6 +7,8 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
 ### Added
 
 - An Items page beside the live feed (Ctrl+F) searches every item the addon has seen by name, type or item
@@ -15,7 +17,7 @@ must state what was actually verified.
   catalog), and a history of looted counts and count changes. "Only items I have" hides items nobody holds.
 - The item database is kept in `items.json` beside the journal. It merges the addon's inventory snapshots
   (bags, equipped gear, bank and warband bank) and loot events. On first start it reads journal events in
-  the background. Bags, gear and the bank need the next addon release.
+  the background. Bags, gear and the bank need addon 0.3.0.
 
 ### Verification
 

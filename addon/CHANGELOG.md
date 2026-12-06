@@ -8,6 +8,8 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
 ### Added
 
 - The addon records what each character carries, for the app's item database (`SpanreedDB.inventory`):
@@ -20,6 +22,13 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
   sell price and binding) are saved in `SpanreedDB.items` for every item seen in bags, gear or loot. When
   the game has not cached an item yet, the addon asks it to load the item and fills in the details when
   they arrive. The addon refreshes details on the first sighting in each session.
+
+### Changed
+
+- On WoW Forever, events name the character by given name and surname ("Veriwind Winterwind"), because
+  only the pair is unique there. Until the game reports the surname, events keep the given name alone.
+- Loot counts only when the loot message's sender GUID is the player's, or, without a GUID, when the
+  full name matches, so an alt or group member who shares the given name is never credited.
 
 ### Verification
 
