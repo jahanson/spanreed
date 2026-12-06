@@ -18,31 +18,31 @@ concurrency:
 
 jobs:
   addon:
-    name: Addon (Lua 5.1), installer lint and version
+    name: Addon (Lua 5.1), installer lint and versions
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Version.props and the addon TOC agree
+      # The app (Version.props) and the addon (its TOC) are versioned and released separately.
+      - name: The app and addon versions are SemVer
         shell: pwsh
         run: |
-          $version = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
-          if ($version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
-              throw "Version.props holds '$version', which is not major.minor.patch[-prerelease]."
-          }
-          $toc = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
-          if ($toc -cne $version) { throw "Spanreed.toc says '$toc' but Version.props says '$version'." }
-      # The installer is signed during the release, so it has to be clean before it gets there.
-      - name: Lint the installer (PSScriptAnalyzer default rules and CodeFormatting)
+          $plan = ./scripts/Get-ReleasePlan.ps1 -EventName workflow_dispatch
+          Write-Output "App $($plan.App.Version), addon $($plan.Addon.Version)."
+      - name: Test push and manual release selection on local Git history
+        shell: pwsh
+        run: ./tests/release/Test-ReleasePlan.ps1
+      - name: Lint the installer and release scripts (PSScriptAnalyzer default rules and CodeFormatting)
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
-          $path = 'scripts/Install-Spanreed.ps1'
-          $findings = @(Invoke-ScriptAnalyzer -Path $path) + @(Invoke-ScriptAnalyzer -Path $path -Settings CodeFormatting)
-          $findings | Format-Table RuleName, Line, Message -AutoSize -Wrap | Out-String -Width 200 | Write-Output
-          if ($findings.Count -ne 0) { throw "PSScriptAnalyzer reported $($findings.Count) finding(s)." }
-          if ((Get-Content -Raw -LiteralPath $path) -match '[^\x00-\x7F]') { throw 'Keep the installer ASCII-only.' }
+          foreach ($path in 'scripts/Install-Spanreed.ps1', 'scripts/Get-ReleasePlan.ps1', 'tests/release/Test-ReleasePlan.ps1', 'tests/release/Test-InstallerInventory.ps1') {
+              $findings = @(Invoke-ScriptAnalyzer -Path $path) + @(Invoke-ScriptAnalyzer -Path $path -Settings CodeFormatting)
+              $findings | Format-Table RuleName, Line, Message -AutoSize -Wrap | Out-String -Width 200 | Write-Output
+              if ($findings.Count -ne 0) { throw "PSScriptAnalyzer reported $($findings.Count) finding(s) for $path." }
+          }
+          if ((Get-Content -Raw -LiteralPath scripts/Install-Spanreed.ps1) -match '[^\x00-\x7F]') { throw 'Keep the installer ASCII-only.' }
       - name: Install Lua 5.1
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.1
       - name: Run the addon under a stubbed WoW API
@@ -67,6 +67,9 @@ jobs:
       - run: dotnet format Spanreed.slnx --no-restore --verify-no-changes
       - run: dotnet build tests/Spanreed.Tests -c Release --no-restore
       - run: dotnet run --project tests/Spanreed.Tests -c Release --no-build
+      - name: Verify bootstrap inventory and desktop readiness with a temporary installation
+        shell: pwsh
+        run: ./tests/release/Test-InstallerInventory.ps1
       - name: Publish the self-contained win-x64 app
         run: dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-restore -o artifacts/publish
       - name: Published app carries the source version
@@ -75,9 +78,10 @@ jobs:
           $expected = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
           $reported = (Get-Item -LiteralPath artifacts/publish/Spanreed.dll).VersionInfo.ProductVersion
           if ($reported.Split('+')[0] -cne $expected) { throw "Spanreed.dll reports '$reported', expected $expected." }
-          if (-not (Test-Path -LiteralPath artifacts/publish/addon/Spanreed/Spanreed.toc)) { throw 'The bundled addon is missing.' }
+          # The addon is released on its own; the app downloads it.
+          $bundled = Get-ChildItem -Path artifacts/publish -File -Recurse -Include Spanreed.toc, Spanreed.lua | Select-Object -First 1
+          if ($bundled) { throw "The app bundled addon file $($bundled.FullName)." }
       # The installer must start from Windows PowerShell 5.1 and hand itself to pwsh with its arguments intact.
-      # Each case ends in an error only pwsh can raise, so seeing it proves the hand-off happened.
       - name: Installer hand-off from Windows PowerShell 5.1
         shell: powershell
         run: |
@@ -101,6 +105,35 @@ jobs:
           # The doubled backslash survives this harness's own hop into powershell.exe, so the script itself
           # receives 'C:\Spanreed Test\Root\', the spaced, trailing-backslash case its hand-off has to fix.
           Test-Handoff $stamped @('-InstallRoot', 'C:\Spanreed Test\Root\\', '-NoShortcut', '-NoPath', '-WhatIf') 'Invalid or untimestamped signature on Install-Spanreed.ps1: NotSigned'
+          # Exercise the actual parameter binding and forwarding code. Stop the temporary probe before
+          # the installer body so the child can report exactly what it received without installing.
+          $probe = Join-Path $env:RUNNER_TEMP 'Probe-SpanreedHandoff.ps1'
+          $sourceText = [IO.File]::ReadAllText($source)
+          $handoff = $sourceText.Substring(0, $sourceText.IndexOf('Set-StrictMode -Version Latest', [StringComparison]::Ordinal))
+          $report = @'
+          [pscustomobject]@{
+              Edition = $PSVersionTable.PSEdition
+              Root = $InstallRoot
+              Shortcut = $ShortcutDirectory
+              NoPath = $NoPath.IsPresent
+              NoShortcut = $NoShortcut.IsPresent
+              WhatIf = [bool]$WhatIfPreference
+          } | ConvertTo-Json -Compress
+          '@
+          [IO.File]::WriteAllText($probe, $handoff + $report, (New-Object Text.UTF8Encoding $false))
+          $result = & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $probe -InstallRoot 'C:\Spanreed Test\Root\\' -ShortcutDirectory 'C:\Custom Shortcuts' -NoShortcut -NoPath -WhatIf
+          if ($LASTEXITCODE -ne 0) { throw 'The hand-off probe failed.' }
+          $bound = $result | ConvertFrom-Json
+          if ($bound.Edition -cne 'Core' -or $bound.Root -cne 'C:\Spanreed Test\Root' -or $bound.Shortcut -cne 'C:\Custom Shortcuts' -or
+              -not ($bound.NoPath -and $bound.NoShortcut -and $bound.WhatIf)) {
+              throw "Unexpected parameters in the child PowerShell: $result"
+          }
+          $result = & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $probe -NoPath
+          if ($LASTEXITCODE -ne 0) { throw 'The single-switch hand-off probe failed.' }
+          $bound = $result | ConvertFrom-Json
+          if ($bound.Edition -cne 'Core' -or -not $bound.NoPath -or $bound.NoShortcut -or $bound.WhatIf) {
+              throw "Unexpected switches in the child PowerShell: $result"
+          }
           exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

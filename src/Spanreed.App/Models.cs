@@ -48,7 +48,15 @@ public sealed class InstallItem(WowInstall install) : INotifyPropertyChanged
 
     public void Refresh()
     {
-        var status = AddonFiles.GetStatus(Install);
+        AddonStatus status;
+        try { status = AddonFiles.GetStatus(Install); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText = $"Couldn't read addon: {ex.Message}";
+            ButtonText = "Install addon";
+            StatusBrush = (Brush)Application.Current.Resources["SrWarn"];
+            return;
+        }
         if (status.Installed)
         {
             StatusText = $"Addon {status.Version ?? "installed"}";

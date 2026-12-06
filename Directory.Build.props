@@ -1,5 +1,5 @@
 <Project>
-  <!-- Version.props is the single version source; addon/Spanreed/Spanreed.toc must match it (CI checks). -->
+  <!-- Version.props is the app's version. The addon has its own, in addon/Spanreed/Spanreed.toc (see RELEASING.md). -->
   <Import Project="Version.props" />
   <PropertyGroup>
     <LangVersion>14</LangVersion>

@@ -21,8 +21,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Spanreed.Core\Spanreed.Core.csproj" />
-    <!-- The addon ships next to the exe so "Install addon" can copy it into the game. -->
-    <Content Include="..\..\addon\Spanreed\**" Link="addon\Spanreed\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Unpackaged publish skips the .pri (hub lesson): without it no XAML loads. -->
   <Target Name="PublishProjectPri" AfterTargets="ComputeResolvedFilesToPublishList">

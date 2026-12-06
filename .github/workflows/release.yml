@@ -1,11 +1,16 @@
 name: Release
 
-# Merging a Version.props change into main publishes that version. The tag is created only when the
-# signed release is published, so a failed run leaves no tag and can be rerun from main.
+# The app and the addon are released separately, each from its own version:
+# - merging a Version.props change into main publishes the app as app-v<version> (signed app zip and
+#   signed installer), marked Latest so the installer's download link always finds it;
+# - merging a change to the addon TOC's "## Version:" publishes the addon as addon-v<version> (addon zip),
+#   never marked Latest.
+# Each tag is created only when its release is published, so a failed run leaves no tag and can be rerun.
+# Releases before the split (v0.1.x) carried both, so a v<version> tag also counts as released for either.
 on:
   push:
     branches: [main]
-    paths: ['Version.props']
+    paths: ['Version.props', 'addon/Spanreed/Spanreed.toc']
   workflow_dispatch:
 
 permissions:
@@ -14,53 +19,70 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   version:
-    name: Read the version and check it is unreleased
+    name: Read both versions and check which are unreleased
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
       release: ${{ steps.tag.outputs.release }}
+      addon-version: ${{ steps.tag.outputs.addon-version }}
+      addon-prerelease: ${{ steps.tag.outputs.addon-prerelease }}
+      addon-release: ${{ steps.tag.outputs.addon-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Version.props, addon TOC and changelog agree; the version has no tag yet
+      # After a force push, the previous tip can be outside the history fetched by checkout.
+      - name: Fetch the previous main commit if needed
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE"
+      - name: Select changed versions (or retry unreleased versions on dispatch) and read their notes
         id: tag
         shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'Releases run only from main.' }
-          $version = ([xml](Get-Content -Raw -LiteralPath Version.props)).Project.PropertyGroup.Version
-          if ($version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
-              throw "Version.props holds '$version', which is not major.minor.patch[-prerelease]."
+          # Release notes are that version's section of the product's changelog; a release without one stops here.
+          function Write-Notes([string]$Changelog, [string]$Version, [string]$Path) {
+              $notes = [System.Collections.Generic.List[string]]::new()
+              $inside = $false
+              foreach ($line in Get-Content -LiteralPath $Changelog) {
+                  if ($line.StartsWith('## [', [StringComparison]::Ordinal)) { $inside = $line.StartsWith("## [$Version]", [StringComparison]::Ordinal); continue }
+                  if ($inside) { $notes.Add($line) }
+              }
+              $text = ($notes -join "`n").Trim()
+              if ($text.Length -eq 0) { throw "$Changelog has no section for $Version." }
+              Set-Content -LiteralPath $Path -Value $text
           }
-          # fetch-depth 0 brings every tag. An existing tag means this version is already released.
-          $released = [bool](git tag --list "v$version")
-          $toc = (Select-String -LiteralPath addon/Spanreed/Spanreed.toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value
-          if ($toc -cne $version) { throw "Spanreed.toc says '$toc' but Version.props says '$version'." }
-          # Release notes are that version's CHANGELOG.md section; a release without one stops here.
-          $notes = [System.Collections.Generic.List[string]]::new()
-          $inside = $false
-          foreach ($line in Get-Content -LiteralPath CHANGELOG.md) {
-              if ($line.StartsWith('## [', [StringComparison]::Ordinal)) { $inside = $line.StartsWith("## [$version]", [StringComparison]::Ordinal); continue }
-              if ($inside) { $notes.Add($line) }
-          }
-          $text = ($notes -join "`n").Trim()
-          if ($text.Length -eq 0) { throw "CHANGELOG.md has no section for $version." }
           New-Item -ItemType Directory -Force -Path notes | Out-Null
-          Set-Content -LiteralPath notes/release-notes.md -Value $text
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "prerelease=$($version.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          "release=$((-not $released).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          if ($released) { Write-Output "v$version is already released; nothing to publish." }
-      - if: steps.tag.outputs.release == 'true'
+          $plan = ./scripts/Get-ReleasePlan.ps1 -EventName $env:GITHUB_EVENT_NAME -Before $env:BEFORE
+          $app = $plan.App.Version
+          $addon = $plan.Addon.Version
+          $appRelease = $plan.App.Publish
+          $addonRelease = $plan.Addon.Publish
+          if ($appRelease) { Write-Notes CHANGELOG.md $app notes/release-notes.md }
+          if ($addonRelease) { Write-Notes addon/CHANGELOG.md $addon notes/addon-release-notes.md }
+
+          "version=$app" >> $env:GITHUB_OUTPUT
+          "prerelease=$($app.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "release=$($appRelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "addon-version=$addon" >> $env:GITHUB_OUTPUT
+          "addon-prerelease=$($addon.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "addon-release=$($addonRelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - if: steps.tag.outputs.release == 'true' || steps.tag.outputs.addon-release == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
-          path: notes/release-notes.md
+          path: notes/
           if-no-files-found: error
 
   windows:
@@ -69,6 +91,9 @@ jobs:
     if: needs.version.outputs.release == 'true'
     runs-on: windows-2025
     environment: release
+    outputs:
+      app-sha256: ${{ steps.verified.outputs.app-sha256 }}
+      installer-sha256: ${{ steps.verified.outputs.installer-sha256 }}
     permissions:
       contents: read
       id-token: write
@@ -149,13 +174,11 @@ jobs:
           if ($reported.Split('+')[0] -cne $env:RELEASE_VERSION) { throw "Signed Spanreed.dll reports '$reported'." }
           Write-Output "Signed by $publisher; timestamps verified; reports $reported."
 
-      - name: Package the app and the addon
+      - name: Package the app
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path artifacts/publish/* -DestinationPath "dist/spanreed-$env:RELEASE_VERSION-win-x64.zip"
-          # The addon zip holds the Spanreed folder, so it extracts straight into Interface\AddOns.
-          Compress-Archive -Path addon/Spanreed -DestinationPath "dist/spanreed-addon-$env:RELEASE_VERSION.zip"
       # The installer carries this release's version and app zip hash, so its signature covers the zip.
       - name: Stamp the installer with the version and the app zip's SHA-256
         shell: pwsh
@@ -190,6 +213,7 @@ jobs:
           if (Test-Path -LiteralPath $saved) { Move-Item -LiteralPath $saved -Destination NuGet.Config -Force }
 
       - name: Verify the installer's signature, publisher and stamped values
+        id: verified
         shell: pwsh
         env:
           EXPECTED_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
@@ -207,16 +231,18 @@ jobs:
           if (-not $text.Contains("`$zipSha256 = '$hash'") -or -not $text.Contains("`$releaseVersion = '$env:RELEASE_VERSION'")) {
               throw 'The signed installer does not carry this release''s version and zip hash.'
           }
+          "app-sha256=$hash" >> $env:GITHUB_OUTPUT
+          "installer-sha256=$((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           Write-Output "Install-Spanreed.ps1 signed by $publisher for $env:RELEASE_VERSION, zip $hash."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-win-x64
+          name: app-win-x64
           path: dist/
           if-no-files-found: error
           compression-level: 0
 
   publish:
-    name: Checksum and publish the release
+    name: Checksum and publish the app release
     needs: [version, windows]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-24.04
@@ -225,8 +251,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-*
-          merge-multiple: true
+          name: app-win-x64
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
           path: dist
       - name: Draft, then publish, with checksums
         working-directory: dist
@@ -234,15 +263,63 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          APP_SHA256: ${{ needs.windows.outputs.app-sha256 }}
+          INSTALLER_SHA256: ${{ needs.windows.outputs.installer-sha256 }}
         shell: bash
         run: |
-          assets=("spanreed-$VERSION-win-x64.zip" "spanreed-addon-$VERSION.zip" "Install-Spanreed.ps1")
-          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          assets=("spanreed-$VERSION-win-x64.zip" "Install-Spanreed.ps1")
+          # Compare the artifact downloads with the files verified on the signing runner.
+          printf '%s  %s\n' "$APP_SHA256" "${assets[0]}" "$INSTALLER_SHA256" "${assets[1]}" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
           # The draft names a tag that does not exist yet; publishing creates it on the tested commit.
-          tag="v$VERSION"
+          tag="app-v$VERSION"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Spanreed $VERSION" --notes-file release-notes.md --prerelease="$PRERELEASE" \
             "${assets[@]}" SHA256SUMS.txt
           latest=true; [[ "$PRERELEASE" == true ]] && latest=false
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
+
+  addon:
+    name: Test, package and publish the addon release
+    needs: version
+    if: needs.version.outputs.addon-release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.1
+      - name: Run the addon under a stubbed WoW API
+        run: lua5.1 tests/addon/addon_test.lua "$GITHUB_WORKSPACE"
+      - name: Package, checksum, draft, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.addon-version }}
+          PRERELEASE: ${{ needs.version.outputs.addon-prerelease }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          zip="spanreed-addon-$VERSION.zip"
+          # The zip holds only the Spanreed folder, so it extracts straight into Interface\AddOns.
+          (cd addon && zip -r -X "../dist/$zip" Spanreed)
+          cd dist
+          # Compare every packaged path and byte with the addon's tracked files at the release commit.
+          verify=$(mktemp -d)
+          mkdir "$verify/source" "$verify/archive"
+          git -C "$GITHUB_WORKSPACE" archive "${GITHUB_SHA}:addon" Spanreed | tar -xf - -C "$verify/source"
+          unzip -q "$zip" -d "$verify/archive"
+          diff -qr "$verify/source" "$verify/archive"
+          sha256sum "$zip" > SHA256SUMS.txt
+          tag="addon-v$VERSION"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Spanreed addon $VERSION" --notes-file ../notes/addon-release-notes.md --prerelease="$PRERELEASE" \
+            "$zip" SHA256SUMS.txt
+          # Never Latest: the Latest release is the app's, which the installer link and the app updater use.
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false

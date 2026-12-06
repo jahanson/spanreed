@@ -21,12 +21,15 @@ dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-resto
 - Warnings fail the build (`TreatWarningsAsErrors`). CI also runs `dotnet format --verify-no-changes`.
 - Both test projects are plain harnesses, not xUnit: `tests/Spanreed.Tests` (C#) and `tests/addon` (Lua 5.1
   with a stubbed WoW API). A failure throws and names the scenario.
+- Tautological tests are prohibited. Derive expected results from the contract or independent fixture data.
+  Choose inputs for which the regression being tested gives a different observable result.
 - The WinUI app builds only for a platform (`-r win-x64 -p:Platform=x64` or ARM64), never AnyCPU.
 
 ## Versions and dependencies
 
-- `Version.props` is the single version source. `addon/Spanreed/Spanreed.toc`'s `## Version:` must match it;
-  CI and the release workflow check this.
+- The app and the addon are versioned and released separately. `Version.props` is the app's version (app,
+  core and tests; `CHANGELOG.md`). `addon/Spanreed/Spanreed.toc`'s `## Version:` is the addon's
+  (`addon/CHANGELOG.md`). See RELEASING.md.
 - Restores are locked (`packages.lock.json` per project; `RestoreLockedMode` when `CI=true`). Bumping the SDK
   or a package means refreshing every lock file in the same change, on Windows.
 - `NuGet.Config` clears other sources and maps every package ID to nuget.org. A new package needs a mapping
@@ -44,8 +47,9 @@ dotnet publish src/Spanreed.App -c Release -r win-x64 -p:Platform=x64 --no-resto
 - SavedVariables and WTF folders from a real account are personal data: keep them out of git (see
   `.gitignore`) and out of test fixtures.
 - No version bumps, releases, signing or release-workflow changes without an explicit publication request
-  from the maintainer. Merging a `Version.props` change into `main` publishes a signed release (see
-  RELEASING.md and SIGNING.md); never push `v*` tags by hand.
+  from the maintainer. Merging a `Version.props` change into `main` publishes a signed app release, and
+  merging a change to the addon TOC's `## Version:` publishes an addon release (see RELEASING.md and
+  SIGNING.md); never push `app-v*`, `addon-v*` or `v*` tags by hand.
 - `scripts/Install-Spanreed.ps1` is the unsigned installer source. Keep it ASCII-only and clean under
   PSScriptAnalyzer's default rules and `CodeFormatting` (CI checks both). Its two `__SPANREED_*__`
   placeholders must each appear exactly once: the release workflow stamps them and signs the result. It must

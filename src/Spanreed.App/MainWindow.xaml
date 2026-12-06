@@ -83,6 +83,9 @@
                         <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SrMuted}"
                                    Text="Empty keeps everything on this PC. With an endpoint, the addon keeps each event until the server confirms it." />
                         <Button Content="Open journal folder" Click="OpenJournal_Click" HorizontalAlignment="Stretch" CornerRadius="6" />
+                        <TextBlock Text="UPDATES" Style="{StaticResource SrSection}" Margin="0,10,0,0" />
+                        <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Update the app and addon automatically" Toggled="AutoUpdateSwitch_Toggled" />
+                        <Button Content="Check for updates" Click="CheckUpdates_Click" HorizontalAlignment="Stretch" CornerRadius="6" />
                     </StackPanel>
                 </ScrollViewer>
             </Border>

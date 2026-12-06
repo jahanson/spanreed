@@ -1,19 +1,34 @@
 # Per-user installation
 
-You need 64-bit Windows, PowerShell 7.4 or newer, and GitHub CLI signed in with access to this private
-repository. Nothing else: the app is self-contained (.NET and the Windows App SDK ship inside it).
+You need 64-bit Windows and PowerShell 7.4 or newer. The app includes .NET and the Windows App SDK.
 
 ```powershell
 winget install -e Microsoft.PowerShell   # if pwsh is missing
-winget install -e GitHub.cli             # if gh is missing, then: gh auth login
 ```
 
-Install or upgrade from any PowerShell or Windows PowerShell prompt, then open a new terminal window and run
-`spanreed` (or use the Start Menu shortcut):
+Check the tag on the [latest release](https://github.com/jahanson/spanreed/releases/latest) before running the command below.
+
+- While Latest is `v0.1.2`, the command installs the legacy client. Its installer also needs GitHub CLI
+  (`winget install -e GitHub.cli`) and a signed-in session (`gh auth login`). This client requires manual upgrades.
+- Once Latest is an `app-v` release, the same command installs the self-updating client without GitHub CLI
+  or sign-in. If you have 0.1.x, run it once to upgrade, using the same `-InstallRoot` if you customized it.
+
+Run this from a PowerShell or Windows PowerShell prompt. Then open a new terminal and run `spanreed` or use
+the Start Menu shortcut.
 
 ```powershell
-gh release download --repo jahanson/spanreed --pattern Install-Spanreed.ps1 --dir $env:TEMP --clobber; pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1"
+Invoke-WebRequest https://github.com/jahanson/spanreed/releases/latest/download/Install-Spanreed.ps1 -OutFile "$env:TEMP\Install-Spanreed.ps1"; pwsh -NoProfile -File "$env:TEMP\Install-Spanreed.ps1"
 ```
+
+The client from an `app-v` release checks for updates at startup and every six hours. It checks the app's and the addon's
+releases, updates the addon in every game folder that has it, and installs a newer app beside the current one
+(only when the release's signed installer names the zip's SHA-256). The new version starts the next time you open Spanreed, or
+right away from the notice's "Restart now". The Start Menu shortcut keeps naming the folder the installer
+created; that version hands off to the newest one. Turn off automatic checks under Updates in the app.
+Before copying a cached addon into a game folder, Spanreed checks each file's SHA-256. If the cached
+files have changed, it downloads and verifies the release again. If an addon update fails, the notice
+identifies the problem. Other game folders and the desktop app can still update. After fixing the
+affected folder, use **Check for updates** to retry.
 
 To look before installing:
 
@@ -26,9 +41,10 @@ From 0.1.2 on, the installer also works when started directly from Windows Power
 (`& "$env:TEMP\Install-Spanreed.ps1"`): it hands itself to `pwsh` with the same arguments, or says how to install
 PowerShell 7 when `pwsh` is missing. The 0.1.1 installer needs the `pwsh -File` form.
 
-`gh release download` without a tag takes the latest release. Each release publishes its own installer,
-and that installer installs exactly that release. To install an older version, download the installer
-from that version's release (`gh release download v0.2.0 ...`). Releases before the installer existed
+`releases/latest` is always an app release (addon releases are never marked Latest). Each app release
+publishes its own installer, and that installer installs exactly that release. To install an older version,
+download the installer from that version's release
+(`https://github.com/jahanson/spanreed/releases/download/app-v0.2.0/Install-Spanreed.ps1`). Releases before the installer existed
 (0.1.0) are installed by unzipping the app zip by hand.
 
 ```powershell
@@ -47,9 +63,14 @@ installer never touches.
 1. Its own Authenticode signature: Valid, timestamped, publisher `Joseph Hanson`. Run from the repository
    source (unsigned, with placeholders), it refuses to start.
 2. The app zip's SHA-256 against the value signed into the installer. That one signature therefore covers
-   every file in the zip, including the unsigned JSON, resource and addon files.
+   every file in the zip, including the unsigned JSON and resource files.
 3. Valid, timestamped `Joseph Hanson` signatures on `Spanreed.exe`, `Spanreed.dll` and `Spanreed.Core.dll`,
    and the release version in `Spanreed.dll`. It never runs the app to check.
+
+The installer and desktop updater save a list of the verified package files and their SHA-256 hashes in
+`.spanreed-package.sha256` inside the version folder. Before handing off or restarting, Spanreed checks the
+candidate against that list. **Check for updates** can restore missing files, including in the current
+version. If a file conflicts with the release, the notice identifies it and leaves it in place for recovery.
 
 There is no flag to skip a check. Any failure stops before anything is moved and keeps the downloads in the
 `.install-*` staging folder under the install root for diagnosis.

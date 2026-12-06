@@ -50,6 +50,10 @@ unsigned JSON, resources and addon files and the Microsoft binaries. Unlike WowL
 bytes are not kept in git, so nobody re-signs it by hand. The checksum file is written after signing and
 only proves a download arrived intact. No unsigned fallback is allowed for a release.
 
+The desktop updater downloads the signed installer as data. It verifies the Authenticode publisher,
+reads the release version and ZIP hash from the signed script, and checks the entire ZIP against that
+hash before extraction. It also verifies the three Spanreed binaries before installing the new version.
+
 The repository's `NuGet.Config` is set aside during the signing step only and restored afterwards, even on
 failure: the action installs its `sign` tool with `dotnet tool install --add-source`, which the .NET SDK
 rejects while package source mapping applies

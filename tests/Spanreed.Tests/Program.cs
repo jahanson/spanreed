@@ -1,12 +1,20 @@
+using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Spanreed.Core;
 using Spanreed.Core.Catalog;
 using Spanreed.Core.Lua;
 using Spanreed.Core.Sync;
+using Spanreed.Core.Updates;
 using Spanreed.Core.Wow;
 
 // Plain test harness (no framework), same shape as WowLive's: dotnet run --project tests/Spanreed.Tests
+// The installer test runs the desktop reader on a folder created by the PowerShell bootstrap.
+if (args is ["--check-installed-app", var versionFolder])
+    return AppInstallLayout.Detect(versionFolder)?.IsCurrentReady() == true ? 0 : 1;
+
 var failures = 0;
 void Check(string name, bool ok)
 {
@@ -177,11 +185,17 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         var svFile = Path.Combine(svDir, "Spanreed.lua");
         File.Copy(Fixture("addon-output.lua"), svFile);
 
-        AddonFiles.Install(install, Path.Combine(FindRepoRoot(), "addon", "Spanreed"), new Dictionary<string, long>());
+        var sourceAddon = Path.Combine(FindRepoRoot(), "addon", "Spanreed");
+        AddonInstallTests.Run(temp.FullName, Check);
+        AddonFiles.Install(install, sourceAddon, new Dictionary<string, long>());
         var toc = File.ReadAllText(Path.Combine(install.AddOnsPath, "Spanreed", "Spanreed.toc"));
         Check("install: TOC stamped with the install's interface number", toc.Contains("## Interface: 16001", StringComparison.Ordinal));
-        Check($"install: status reports the source version {SpanreedVersion.Value}",
-            AddonFiles.GetStatus(install) is { Installed: true, LinkPresent: true } status && status.Version == SpanreedVersion.Value);
+        // The addon has its own version, separate from the app's.
+        var addonVersion = File.ReadLines(Path.Combine(sourceAddon, "Spanreed.toc"))
+            .Single(line => line.StartsWith("## Version:", StringComparison.Ordinal))["## Version:".Length..].Trim();
+        Check($"install: status reports the source addon's version {addonVersion}",
+            SemVersion.TryParse(addonVersion, out _) && AddonFiles.GetStatus(install) is { Installed: true, LinkPresent: true } status
+            && status.Version == addonVersion);
 
         var paths = new SpanreedPaths(Path.Combine(temp.FullName, "home"));
         using (var engine = new SyncEngine(paths))
@@ -204,6 +218,12 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
             var linkToc = File.ReadAllText(Path.Combine(install.AddOnsPath, "Spanreed_Link", "Spanreed_Link.toc"));
             Check("link: TOC uses the install's interface number", linkToc.StartsWith("## Interface: 16001", StringComparison.Ordinal));
             Check("link: TOC carries the source version", linkToc.Contains($"## Version: {SpanreedVersion.Value}\n", StringComparison.Ordinal));
+            var linkFile = Path.Combine(install.AddOnsPath, "Spanreed_Link", "Link.lua");
+            File.Delete(linkFile);
+            await engine.InstallAddonAsync(install, sourceAddon);
+            var relinked = SavedVariablesParser.Parse(File.ReadAllBytes(linkFile));
+            Check("install: reinstalling through the engine keeps the event and catalog acks",
+                relinked["SpanreedLink"].AsTable!["ack"].AsTable![source].AsInt64 == 6 && relinked["SpanreedLink"].AsTable!["catalog"].AsTable![source].AsInt64 == 1);
 
             // The game appends event 7 and rewrites the file.
             var text = File.ReadAllText(svFile).Replace("\t[\"events\"] = {\n",
@@ -240,10 +260,520 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
             Check("upload: the catalog is acked once merged here, endpoint or not",
                 uploadLink["SpanreedLink"].AsTable!["catalog"].AsTable![failed!.Source].AsInt64 == 1);
             handler.Status = HttpStatusCode.OK;
-            var ok = await engine.IngestFileAsync(install, svFile);
+            var uploadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseUpload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            handler.BeforeResponse = ct =>
+            {
+                uploadStarted.SetResult();
+                return releaseUpload.Task.WaitAsync(ct);
+            };
+            var ingest = engine.IngestFileAsync(install, svFile);
+            await uploadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var installedLua = Path.Combine(install.AddOnsPath, "Spanreed", "Spanreed.lua");
+            File.Delete(installedLua);
+            bool? luaPresentAtIngestion = null;
+            engine.Ingested += _ => luaPresentAtIngestion = File.Exists(installedLua);
+            var reinstall = engine.InstallAddonAsync(install, sourceAddon);
+            releaseUpload.SetResult();
+            var ok = await ingest;
+            await reinstall;
+            Check("install: replaces the missing Lua file after ingestion finishes", luaPresentAtIngestion == false
+                && File.ReadAllBytes(installedLua).SequenceEqual(File.ReadAllBytes(Path.Combine(sourceAddon, "Spanreed.lua"))));
             Check("upload: after a 200 the ack moves to 7", ok is { Ack: 7, UploadError: null });
+            var installedLink = SavedVariablesParser.Parse(File.ReadAllBytes(Path.Combine(install.AddOnsPath, "Spanreed_Link", "Link.lua")));
+            var watermarks = installedLink["SpanreedLink"].AsTable!;
+            Check("install: the generated link preserves the completed ingestion's event and catalog acknowledgements",
+                watermarks["ack"].AsTable![failed.Source].AsInt64 == 7 && watermarks["catalog"].AsTable![failed.Source].AsInt64 == 1);
             Check("upload: body is NDJSON envelopes", handler.LastBody.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 7
                 && handler.LastBody.Contains("\"schema\":\"spanreed.event/1\"", StringComparison.Ordinal));
+        }
+    }
+    finally
+    {
+        temp.Delete(recursive: true);
+    }
+}
+
+// --- Updates: separate app and addon releases --------------------------------------------
+{
+    Check("semver: numeric parts compare as numbers", SemVersion.Parse("1.2.3") < SemVersion.Parse("1.10.0"));
+    Check("semver: prerelease precedence follows SemVer 2.0.0",
+        SemVersion.Parse("1.0.0-alpha") < SemVersion.Parse("1.0.0-alpha.1") && SemVersion.Parse("1.0.0-alpha.1") < SemVersion.Parse("1.0.0-beta")
+        && SemVersion.Parse("1.0.0-beta.2") < SemVersion.Parse("1.0.0-beta.11") && SemVersion.Parse("1.0.0-rc.1") < SemVersion.Parse("1.0.0"));
+    Check("semver: build metadata is ignored, malformed versions are refused",
+        SemVersion.Parse("1.0.0+abc") == SemVersion.Parse("1.0.0") && !SemVersion.TryParse("1.2", out _)
+        && !SemVersion.TryParse("01.2.3", out _) && !SemVersion.TryParse("1.2\u0663.0", out _));
+    foreach (var invalid in new[] { "1.0.0-01", "1.0.0-rc.00", "1.0.0-rc.01.final+001" })
+        Check($"semver: rejects the zero-padded numeric prerelease in {invalid}", !SemVersion.TryParse(invalid, out _));
+    Check("semver: allows a single zero, zeros in mixed identifiers, and zero-padded build metadata",
+        SemVersion.TryParse("1.0.0-0.01a.00-7+001", out var validZeros) && validZeros.Prerelease == "0.01a.00-7");
+    var largePrerelease = SemVersion.Parse("1.0.0-rc.10000000000000000000");
+    Check("semver: large numeric prerelease identifiers keep numeric precedence",
+        SemVersion.Parse("1.0.0-rc.9999999999999999999") < largePrerelease
+        && largePrerelease < SemVersion.Parse("1.0.0-rc.10000000000000000001")
+        && largePrerelease < SemVersion.Parse("1.0.0-rc.0nightly"));
+
+    var temp = Directory.CreateTempSubdirectory("spanreed-updates-");
+    try
+    {
+        // Payloads: an addon zip holding only the Spanreed folder, and an app zip with the three signed binaries.
+        byte[] AddonZip(string tocVersion, bool extraTopLevel = false)
+        {
+            var src = Directory.CreateTempSubdirectory("spanreed-addon-src-");
+            var addon = Directory.CreateDirectory(Path.Combine(src.FullName, "Spanreed"));
+            File.WriteAllText(Path.Combine(addon.FullName, "Spanreed.toc"), $"## Interface: 16001\n## Version: {tocVersion}\nSpanreed.lua\n");
+            File.WriteAllText(Path.Combine(addon.FullName, "Spanreed.lua"), "-- test\n");
+            if (extraTopLevel) File.WriteAllText(Path.Combine(src.FullName, "README.txt"), "x");
+            var zip = Path.Combine(temp.FullName, Guid.NewGuid().ToString("N") + ".zip");
+            ZipFile.CreateFromDirectory(src.FullName, zip);
+            src.Delete(recursive: true);
+            return File.ReadAllBytes(zip);
+        }
+        // The .NET 10 runtime supplies a small assembly with stable product metadata, even when
+        // the Spanreed build under test is a prerelease.
+        var versionedAssembly = Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "System.Runtime.dll");
+        var appVersion = SemVersion.Parse(System.Diagnostics.FileVersionInfo.GetVersionInfo(versionedAssembly).ProductVersion!);
+        byte[] AppZip(string entryAssembly)
+        {
+            var src = Directory.CreateTempSubdirectory("spanreed-app-src-");
+            File.WriteAllText(Path.Combine(src.FullName, "Spanreed.exe"), "exe");
+            File.Copy(entryAssembly, Path.Combine(src.FullName, "Spanreed.dll"));
+            File.WriteAllText(Path.Combine(src.FullName, "Spanreed.Core.dll"), "core");
+            File.WriteAllText(Path.Combine(src.CreateSubdirectory("Resources").FullName, "catalog.txt"), "packaged resource");
+            foreach (var file in new[] { "Spanreed.deps.json", "Spanreed.runtimeconfig.json", "Spanreed.pri",
+                "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll",
+                "Microsoft.ui.xaml.dll", "Microsoft.WinUI.dll", "WinRT.Runtime.dll", "Microsoft.WindowsAppRuntime.dll" })
+                File.WriteAllText(Path.Combine(src.FullName, file), file);
+            var zip = Path.Combine(temp.FullName, Guid.NewGuid().ToString("N") + ".zip");
+            ZipFile.CreateFromDirectory(src.FullName, zip);
+            src.Delete(recursive: true);
+            return File.ReadAllBytes(zip);
+        }
+        string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+        // The release workflow stamps the installer with the version and the app zip's hash, then signs it.
+        byte[] Installer(string version, string zipSha256) => Encoding.UTF8.GetBytes(
+            $"#Requires -Version 5.1\n$releaseVersion = '{version}'\n$zipSha256 = '{zipSha256}'\n# SIG # Begin signature block\n# SIG # End signature block\n");
+
+        var addonGood = AddonZip("0.2.1");
+        var addonBeta = AddonZip("0.3.0-beta.1");
+        var addonExtra = AddonZip("0.2.2", extraTopLevel: true);
+        var appZip = AppZip(versionedAssembly);
+        const string Base = "https://github.com/jahanson/spanreed/releases/download/";
+        var handler = new ReleaseHandler();
+        handler.Files[Base + "addon-v0.2.1/spanreed-addon-0.2.1.zip"] = addonGood;
+        handler.Files[Base + "addon-v0.3.0-beta.1/spanreed-addon-0.3.0-beta.1.zip"] = addonBeta;
+        handler.Files[Base + "addon-v0.2.2/spanreed-addon-0.2.2.zip"] = addonExtra;
+        handler.Files[Base + $"app-v{appVersion}/spanreed-{appVersion}-win-x64.zip"] = appZip;
+        handler.Files[Base + "app-v0.0.9/spanreed-0.0.9-win-x64.zip"] = appZip;
+        const string SumsUrl = Base + "app-v0.0.9/SHA256SUMS.txt";
+        handler.Files[SumsUrl] = Encoding.ASCII.GetBytes($"{Sha(addonGood)}  spanreed-addon-0.0.9.zip\n{Sha(appZip)}  spanreed-0.0.9-win-x64.zip\n");
+        var installerGood = Installer(appVersion.ToString(), Sha(appZip));
+        var installerOld = Installer("0.0.9", Sha(appZip));
+        handler.Files[Base + $"app-v{appVersion}/Install-Spanreed.ps1"] = installerGood;
+        handler.Files[Base + "app-v0.0.9/Install-Spanreed.ps1"] = installerOld;
+        string Asset(string tag, string name, byte[]? bytes, string? digest = null)
+        {
+            var d = digest ?? (bytes is null ? null : "sha256:" + Sha(bytes));
+            var digestJson = d is null ? "null" : "\"" + d + "\"";
+            return $$"""{"name":"{{name}}","browser_download_url":"{{Base}}{{tag}}/{{name}}","size":{{bytes?.Length ?? 0}},"digest":{{digestJson}}}""";
+        }
+        string Release(string tag, bool draft, params string[] assets) => MarkedRelease(tag, draft, false, assets);
+        string MarkedRelease(string tag, bool draft, bool prerelease, params string[] assets) =>
+            $$"""{"tag_name":"{{tag}}","draft":{{(draft ? "true" : "false")}},"prerelease":{{(prerelease ? "true" : "false")}},"html_url":"https://github.com/jahanson/spanreed/releases/tag/{{tag}}","assets":[{{string.Join(",", assets)}}]}""";
+        string[] listed =
+        [
+            Release("v0.1.0", false, Asset("v0.1.0", "spanreed-0.1.0-win-x64.zip", appZip), Asset("v0.1.0", "spanreed-addon-0.1.0.zip", addonGood)),
+            Release("addon-v0.2.1", false, Asset("addon-v0.2.1", "spanreed-addon-0.2.1.zip", addonGood)),
+            MarkedRelease("app-v99.0.0", false, true, Asset("app-v99.0.0", "spanreed-99.0.0-win-x64.zip", appZip)),
+            Release("addon-v0.3.0-beta.1", false, Asset("addon-v0.3.0-beta.1", "spanreed-addon-0.3.0-beta.1.zip", addonBeta)),
+            Release("addon-v0.2.2", false, Asset("addon-v0.2.2", "spanreed-addon-0.2.2.zip", addonExtra)),
+            Release($"app-v{appVersion}", false, Asset($"app-v{appVersion}", $"spanreed-{appVersion}-win-x64.zip", appZip),
+                Asset($"app-v{appVersion}", "Install-Spanreed.ps1", installerGood)),
+            Release("app-v9.9.9", true, Asset("app-v9.9.9", "spanreed-9.9.9-win-x64.zip", appZip)),
+            Release("app-v100.0.0", false, Asset("app-v100.0.0", "notes.txt", appZip)),
+            Release("app-v0.0.9", false, Asset("app-v0.0.9", "spanreed-0.0.9-win-x64.zip", appZip, digest: "none"), Asset("app-v0.0.9", "SHA256SUMS.txt", null),
+                Asset("app-v0.0.9", "Install-Spanreed.ps1", installerOld)),
+        ];
+        const string Api = "https://api.github.com/repos/jahanson/spanreed/releases";
+        handler.Files[Api + "?per_page=100&page=1"] = Encoding.UTF8.GetBytes("[" + string.Join(",", listed) + "]");
+        // Put the product releases past page ten, behind unrelated tags.
+        var pages = Enumerable.Repeat(Release("tools-v1.0.0", false), 40).Concat(listed).Chunk(4).ToArray();
+        for (int page = 0; page < pages.Length; page++)
+            handler.Files[Api + $"?per_page=4&page={page + 1}"] = Encoding.UTF8.GetBytes("[" + string.Join(",", pages[page]) + "]");
+
+        var feed = new ReleaseFeed(new HttpClient(handler));
+        var releases = await feed.ListAsync();
+        var legacy = releases.Where(r => r.Tag == "v0.1.0");
+        Check("releases: drafts are skipped and a pre-split v tag carries each product's zip",
+            !releases.Any(r => r.Tag == "app-v9.9.9")
+            && legacy.Single(r => r.Product == ReleaseProduct.App).Payload?.Name == "spanreed-0.1.0-win-x64.zip"
+            && legacy.Single(r => r.Product == ReleaseProduct.Addon).Payload?.Name == "spanreed-addon-0.1.0.zip");
+        Check("releases: the newest app with its payload, ignoring a release without one",
+            ReleaseFeed.Latest(releases, ReleaseProduct.App)?.Tag == $"app-v{appVersion}");
+        Check("releases: addon prereleases only when asked for",
+            ReleaseFeed.Latest(releases, ReleaseProduct.Addon)?.Tag == "addon-v0.2.2"
+            && ReleaseFeed.Latest(releases, ReleaseProduct.Addon, includePrereleases: true)?.Tag == "addon-v0.3.0-beta.1");
+        Check("releases: a release GitHub marks as a prerelease is skipped unless asked for",
+            releases.Single(r => r.Tag == "app-v99.0.0").IsPrerelease
+            && ReleaseFeed.Latest(releases, ReleaseProduct.App, includePrereleases: true)?.Tag == "app-v99.0.0");
+        var paged = await new ReleaseFeed(new HttpClient(handler)) { PageSize = 4 }.ListAsync();
+        (string, ReleaseProduct)[] expectedReleases = [
+            ("v0.1.0", ReleaseProduct.App), ("v0.1.0", ReleaseProduct.Addon),
+            ("addon-v0.2.1", ReleaseProduct.Addon), ("addon-v0.3.0-beta.1", ReleaseProduct.Addon), ("addon-v0.2.2", ReleaseProduct.Addon),
+            ("app-v99.0.0", ReleaseProduct.App), ($"app-v{appVersion}", ReleaseProduct.App),
+            ("app-v100.0.0", ReleaseProduct.App), ("app-v0.0.9", ReleaseProduct.App)];
+        Check("releases: every product on later pages is returned once",
+            paged.Select(r => (r.Tag, r.Product)).Order().SequenceEqual(expectedReleases.Order()));
+        Check("releases: API requests name Spanreed as the user agent",
+            handler.UserAgents.Count > 0 && handler.UserAgents.All(ua => ua.StartsWith("Spanreed/", StringComparison.Ordinal)));
+
+        // Addon: download, check, cache, and refuse a zip that holds more than the Spanreed folder.
+        var cache = Path.Combine(temp.FullName, "updates");
+        var good = releases.Single(r => r.Tag == "addon-v0.2.1" && r.Product == ReleaseProduct.Addon);
+        var folder = await AddonUpdater.FetchAsync(feed, good, cache);
+        Check("addon update: fetched into the cache with the release's TOC version", AddonUpdater.TocVersion(folder) == SemVersion.Parse("0.2.1"));
+        int before = handler.Requests;
+        Check("addon update: a cached release isn't downloaded again", await AddonUpdater.FetchAsync(feed, good, cache) == folder && handler.Requests == before);
+        var cachedLua = Path.Combine(folder, "Spanreed.lua");
+        File.Delete(cachedLua);
+        var repaired = await AddonUpdater.FetchAsync(feed, good, cache);
+        Check("addon update: restore a missing cached file even when the TOC matches",
+            File.ReadAllBytes(Path.Combine(repaired, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8));
+        File.WriteAllBytes(cachedLua, "-- edit\n"u8.ToArray());
+        before = handler.Requests;
+        var addonUrl = good.Payload!.Url.AbsoluteUri;
+        handler.Files[addonUrl] = "incomplete response"u8.ToArray();
+        string? repairError = null;
+        try { await AddonUpdater.FetchAsync(feed, good, cache); }
+        catch (InvalidOperationException e) { repairError = e.Message; }
+        finally { handler.Files[addonUrl] = addonGood; }
+        Check("addon update: a corrupt cache does not mask a checksum failure on the replacement download",
+            handler.Requests == before + 1 && repairError?.Contains("Checksum mismatch", StringComparison.Ordinal) == true);
+        before = handler.Requests;
+        var refreshed = await AddonUpdater.FetchAsync(feed, good, cache);
+        Check("addon update: same-length Lua corruption causes a verified download and restores the release bytes",
+            handler.Requests == before + 1 && File.ReadAllBytes(Path.Combine(refreshed, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8));
+        before = handler.Requests;
+        var reused = await AddonUpdater.FetchAsync(feed, good, cache);
+        Check("addon update: a repaired cache is reusable without downloading again",
+            handler.Requests == before && File.ReadAllBytes(Path.Combine(reused, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8));
+
+        // A pre-upgrade cache has a correct size-only inventory, including for the altered Lua.
+        // Its existing bytes must not become the baseline for the new per-file hashes.
+        var legacyCache = Path.Combine(temp.FullName, "legacy-cache");
+        var legacyVersion = Path.Combine(legacyCache, "addon-0.2.1");
+        var legacyAddon = Directory.CreateDirectory(Path.Combine(legacyVersion, "Spanreed")).FullName;
+        var legacyToc = "## Interface: 16001\n## Version: 0.2.1\nSpanreed.lua\n"u8.ToArray();
+        File.WriteAllBytes(Path.Combine(legacyAddon, "Spanreed.toc"), legacyToc);
+        File.WriteAllBytes(Path.Combine(legacyAddon, "Spanreed.lua"), "-- edit\n"u8.ToArray());
+        File.WriteAllText(Path.Combine(legacyVersion, "contents.txt"), $"8 Spanreed.lua\n{legacyToc.Length} Spanreed.toc");
+        before = handler.Requests;
+        var migrated = await AddonUpdater.FetchAsync(feed, good, legacyCache);
+        Check("addon update: migration downloads the checked archive before trusting a legacy size-only cache",
+            handler.Requests == before + 1 && File.ReadAllBytes(Path.Combine(migrated, "Spanreed.lua")).AsSpan().SequenceEqual("-- test\n"u8)
+            && File.ReadAllBytes(Path.Combine(legacyAddon, "Spanreed.lua")).AsSpan().SequenceEqual("-- edit\n"u8));
+
+        var sumsUrl = new Uri(good.Payload!.Url, "SHA256SUMS.txt");
+        var sumsAsset = new ReleaseAsset("SHA256SUMS.txt", sumsUrl, 0, null);
+        var usingSums = good with { Assets = [good.Payload with { Sha256 = null }, sumsAsset] };
+        var notHex = new string('g', 64);
+        handler.Files[sumsUrl.AbsoluteUri] = Encoding.ASCII.GetBytes($"{notHex}  {good.Payload.Name}\n");
+        var invalidAsset = good with { Assets = [good.Payload with { Sha256 = notHex }] };
+        var malformedCache = Path.Combine(temp.FullName, "invalid-digests");
+        foreach (var (candidate, source) in new[] { (invalidAsset, "GitHub"), (usingSums, "SHA256SUMS.txt") })
+        {
+            bool invalid = false;
+            try { await AddonUpdater.FetchAsync(feed, candidate, malformedCache); }
+            catch (Exception ex) when (UpdateCheck.IsUpdateFailure(ex)) { invalid = ex is InvalidDataException; }
+            Check($"addon update: a non-hex digest from {source} cannot name a cache folder", invalid && !Directory.Exists(malformedCache));
+        }
+
+        // An asset can change under the same tag. Resolve SHA256SUMS.txt and keep both callers' folders usable.
+        using var replacement = new MemoryStream();
+        using (var zip = new ZipArchive(replacement, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, contents) in new[] { ("Spanreed.toc", Encoding.UTF8.GetString(legacyToc)), ("Spanreed.lua", "-- next\n"),
+                ("One/Unit #1.lua", "-- one\n"), ("Two/Unit #1.lua", "-- two\n") })
+            {
+                using var writer = new StreamWriter(zip.CreateEntry("Spanreed/" + name).Open());
+                writer.Write(contents);
+            }
+        }
+        var newZip = replacement.ToArray();
+        handler.Files[sumsUrl.AbsoluteUri] = Encoding.ASCII.GetBytes($"{Sha(newZip).ToUpperInvariant()}  {good.Payload.Name}\n");
+        handler.Files[addonUrl] = newZip;
+        try
+        {
+            var replaced = await AddonUpdater.FetchAsync(feed, usingSums, cache);
+            Check("addon update: a replacement at the same version gets a separate verified folder",
+                replaced != folder && File.ReadAllBytes(Path.Combine(replaced, "Spanreed.lua")).AsSpan().SequenceEqual("-- next\n"u8)
+                && File.ReadAllBytes(cachedLua).AsSpan().SequenceEqual("-- test\n"u8));
+            var moduleCache = Path.Combine(temp.FullName, "module-cache");
+            var modules = await AddonUpdater.FetchAsync(feed, usingSums, moduleCache);
+            var firstModule = Path.Combine(modules, "One", "Unit #1.lua");
+            var secondModule = Path.Combine(modules, "Two", "Unit #1.lua");
+            File.WriteAllText(firstModule, "-- two\n");
+            File.WriteAllText(secondModule, "-- one\n");
+            var restored = await AddonUpdater.FetchAsync(feed, usingSums, moduleCache);
+            Check("addon update: equal-sized modules with the same name are checked at their own relative paths",
+                File.ReadAllText(Path.Combine(restored, "One", "Unit #1.lua")) == "-- one\n"
+                && File.ReadAllText(Path.Combine(restored, "Two", "Unit #1.lua")) == "-- two\n");
+        }
+        finally { handler.Files[addonUrl] = addonGood; }
+        var extra = releases.Single(r => r.Tag == "addon-v0.2.2");
+        string? refused = null;
+        try { await AddonUpdater.FetchAsync(feed, extra, cache); } catch (InvalidOperationException e) { refused = e.Message; }
+        Check("addon update: a zip with anything beside the Spanreed folder is refused", refused?.Contains("only the Spanreed folder", StringComparison.Ordinal) == true
+            && !Directory.EnumerateDirectories(cache, ".stage-*").Any());
+
+        // A checksum-valid addon zip of a few hundred KiB that unpacks past the extraction budget.
+        byte[] bomb;
+        using (var bombZip = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(bombZip, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using (var toc = new StreamWriter(archive.CreateEntry("Spanreed/Spanreed.toc").Open()))
+                    toc.Write("## Version: 0.2.1\nSpanreed.lua\n");
+                using var big = archive.CreateEntry("Spanreed/Spanreed.lua", CompressionLevel.SmallestSize).Open();
+                var zeros = new byte[1024 * 1024];
+                for (int i = 0; i <= AddonUpdater.MaxExtractedBytes / zeros.Length; i++) big.Write(zeros);
+            }
+            bomb = bombZip.ToArray();
+        }
+        var bombUrl = Base + "addon-v-bomb/spanreed-addon-0.2.1.zip";
+        handler.Files[bombUrl] = bomb;
+        var bombRelease = good with { Assets = [good.Payload! with { Url = new Uri(bombUrl), Size = bomb.Length, Sha256 = Sha(bomb) }] };
+        var bombCache = Path.Combine(temp.FullName, "bomb-cache");
+        string? bombRefused = null;
+        try { await AddonUpdater.FetchAsync(feed, bombRelease, bombCache); } catch (InvalidDataException e) { bombRefused = e.Message; }
+        Check("addon update: an archive that unpacks past the size budget is refused and leaves nothing behind",
+            bomb.Length < 1024 * 1024 && bombRefused?.Contains("unpacks to more than", StringComparison.Ordinal) == true
+            && !Directory.EnumerateFileSystemEntries(bombCache).Any());
+
+        // Another fetch of the same version publishes the folder while this one downloads; its caller may be
+        // copying from it, so this fetch must reuse it and not delete it.
+        var raceCache = Path.Combine(temp.FullName, "race-cache");
+        string? raceFolder = null;
+        string? marker = null;
+        handler.BeforeResponse = url =>
+        {
+            if (!url.EndsWith("spanreed-addon-0.2.1.zip", StringComparison.Ordinal)) return;
+            handler.BeforeResponse = null;
+            raceFolder = AddonUpdater.FetchAsync(feed, good, raceCache).GetAwaiter().GetResult();
+            marker = Path.Combine(Path.GetDirectoryName(raceFolder)!, "copying.txt");
+            File.WriteAllText(marker, "in use");
+        };
+        var raced = await AddonUpdater.FetchAsync(feed, good, raceCache);
+        handler.BeforeResponse = null;
+        Check("addon update: a folder another fetch published meanwhile is reused, not deleted",
+            raced == raceFolder && File.Exists(marker) && !Directory.EnumerateDirectories(raceCache, ".stage-*").Any());
+
+        var tampered = good with { Assets = [good.Assets[0] with { Sha256 = new string('0', 64) }] };
+        string? mismatch = null;
+        try { await AddonUpdater.FetchAsync(feed, tampered, Path.Combine(temp.FullName, "other-cache")); }
+        catch (InvalidOperationException e) { mismatch = e.Message; }
+        Check("download: a SHA-256 mismatch is refused and leaves nothing behind", mismatch?.StartsWith("Checksum mismatch", StringComparison.Ordinal) == true
+            && !Directory.EnumerateFileSystemEntries(Path.Combine(temp.FullName, "other-cache")).Any());
+
+        var root = Path.Combine(temp.FullName, "World of Warcraft");
+        var withAddon = new WowInstall(root, "_forever_", "1.60.1.71309");
+        Directory.CreateDirectory(withAddon.AddOnsPath);
+        AddonFiles.Install(withAddon, folder, new Dictionary<string, long>());
+        Check("addon update: an install at the same version needs nothing", !AddonUpdater.NeedsUpdate(withAddon, SemVersion.Parse("0.2.1")));
+        Check("addon update: an older install is updated", AddonUpdater.NeedsUpdate(withAddon, SemVersion.Parse("0.2.2")));
+        var without = new WowInstall(Path.Combine(temp.FullName, "Other WoW"), "_forever_", "1.60.1.71309");
+        Check("addon update: an install without the addon is left alone", !AddonUpdater.NeedsUpdate(without, SemVersion.Parse("9.0.0")));
+
+        // App: the installer's layout, a new version installed beside the old one, the launcher repointed.
+        var installRoot = Directory.CreateDirectory(Path.Combine(temp.FullName, "Programs", "Spanreed")).FullName;
+        var old = Directory.CreateDirectory(Path.Combine(installRoot, "v0.0.1")).FullName;
+        File.WriteAllText(Path.Combine(old, "Spanreed.exe"), "old");
+        Directory.CreateDirectory(Path.Combine(installRoot, "bin"));
+        File.WriteAllText(Path.Combine(installRoot, "bin", "spanreed.cmd"), "old launcher");
+        var layout = AppInstallLayout.Detect(old + Path.DirectorySeparatorChar);
+        Check("app update: the installer's layout is recognized", layout is { Current: { Major: 0, Minor: 0, Patch: 1 } } && layout.Root == installRoot);
+        Check("app update: a build folder isn't an installed layout", AppInstallLayout.Detect(Path.Combine(temp.FullName, "artifacts", "publish")) is null);
+        var portable = Directory.CreateDirectory(Path.Combine(temp.FullName, "unzipped", "v1.0.0"));
+        File.WriteAllText(Path.Combine(portable.FullName, "Spanreed.exe"), "portable");
+        Check("app update: a manually extracted version folder has no installer launcher", AppInstallLayout.Detect(portable.FullName) is null);
+        var appRelease = releases.Single(r => r.Tag == $"app-v{appVersion}");
+        var secondAppZip = AppZip(typeof(SpanreedVersion).Assembly.Location);
+        await AppInstallTests.RunAsync(Check, handler, appRelease, secondAppZip, Installer(SpanreedVersion.Value, Sha(secondAppZip)));
+        await MixedUpdateTests.RunAsync(Check, handler, appRelease, good);
+        await AddonRaceTests.RunAsync(Check, handler, good);
+        async Task<string?> Refusal(ReleaseInfo release, Func<string, string?> publisherOf)
+        {
+            try { await AppUpdater.InstallAsync(feed, release, layout!, publisherOf); }
+            catch (InvalidOperationException e) { return e.Message; }
+            return null;
+        }
+        var expectedInstall = Path.Combine(installRoot, $"v{appVersion}");
+        bool NothingInstalled() => !Directory.Exists(expectedInstall) && !Directory.EnumerateDirectories(installRoot, ".update-*").Any();
+        var unsignedInstaller = await Refusal(appRelease, _ => null);
+        Check("app update: an installer not signed by the publisher is refused and nothing is installed",
+            unsignedInstaller?.StartsWith("Install-Spanreed.ps1 in", StringComparison.Ordinal) == true
+            && unsignedInstaller.Contains("not signed by Joseph Hanson", StringComparison.Ordinal) && NothingInstalled());
+        foreach (var name in new[] { "Spanreed.exe", "Spanreed.dll", "Spanreed.Core.dll" })
+        {
+            var unsigned = await Refusal(appRelease, path => Path.GetFileName(path) == name ? null : "Joseph Hanson");
+            Check($"app update: unsigned {name} prevents installation",
+                unsigned?.StartsWith($"{name} in", StringComparison.Ordinal) == true && NothingInstalled());
+        }
+        // GitHub's digest matches whatever the release holds, so only the signed installer's hash shows the zip is the publisher's.
+        handler.Files[Base + "app-v-other/Install-Spanreed.ps1"] = Installer(appVersion.ToString(), new string('a', 64));
+        var otherInstaller = appRelease.Asset(AppUpdater.InstallerName)! with
+        {
+            Url = new Uri(Base + "app-v-other/Install-Spanreed.ps1"),
+            Sha256 = Sha(handler.Files[Base + "app-v-other/Install-Spanreed.ps1"]),
+        };
+        var swapped = await Refusal(appRelease with { Assets = [appRelease.Payload!, otherInstaller] }, _ => AppUpdater.ExpectedPublisher);
+        Check("app update: a zip the signed installer doesn't name is refused, even when GitHub's digest matches",
+            swapped?.Contains("is not the one its signed Install-Spanreed.ps1 names", StringComparison.Ordinal) == true && NothingInstalled());
+        var wrongStamp = Installer("0.0.9", Sha(appZip));
+        handler.Files[otherInstaller.Url.ToString()] = wrongStamp;
+        var wrongInstaller = await Refusal(appRelease with { Assets = [appRelease.Payload!, otherInstaller with { Sha256 = Sha(wrongStamp) }] }, _ => "Joseph Hanson");
+        Check("app update: an installer for another version is refused even when its zip hash matches",
+            wrongInstaller?.Contains("is for version 0.0.9", StringComparison.Ordinal) == true && NothingInstalled());
+        var noInstaller = await Refusal(appRelease with { Assets = [appRelease.Payload!] }, _ => AppUpdater.ExpectedPublisher);
+        Check("app update: a release without its signed installer is refused",
+            noInstaller?.Contains("has no Install-Spanreed.ps1", StringComparison.Ordinal) == true && NothingInstalled());
+        var outsideBody = Encoding.ASCII.GetBytes($"$releaseVersion = '{appVersion}'\n# SIG # Begin signature block\n# SIG # End signature block\n$zipSha256 = '{Sha(appZip)}'\n");
+        handler.Files[otherInstaller.Url.ToString()] = outsideBody;
+        var unsignedStamp = await Refusal(appRelease with { Assets = [appRelease.Payload!, otherInstaller with { Sha256 = Sha(outsideBody) }] }, _ => AppUpdater.ExpectedPublisher);
+        Check("app update: the ZIP checksum must appear in the signed script body",
+            unsignedStamp?.Contains("is not the one its signed Install-Spanreed.ps1 names", StringComparison.Ordinal) == true && NothingInstalled());
+        Check("app update: the stamp is read only when each value appears once",
+            AppUpdater.ReadStamp("$releaseVersion = '1.2.3'\r\n$zipSha256 = '" + new string('b', 64) + "'\r\n") == ("1.2.3", new string('b', 64))
+            && AppUpdater.ReadStamp("$releaseVersion = '1.2.3'\n$releaseVersion = '9.9.9'\n").Version is null
+            && AppUpdater.ReadStamp($"$zipSha256 = '{Sha(appZip)}'\n$zipSha256 = '{Sha(addonGood)}'\n").Sha256 is null
+            && AppUpdater.ReadStamp("$zipSha256 = '__SPANREED_ZIP_SHA256__'\n").Sha256 is null);
+        if (OperatingSystem.IsWindows())
+        {
+            var launcher = Path.Combine(installRoot, "bin", "spanreed.cmd");
+            bool locked = false;
+            using (File.OpenRead(launcher))
+            {
+                try { await AppUpdater.InstallAsync(feed, appRelease, layout!, _ => AppUpdater.ExpectedPublisher); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { locked = true; }
+            }
+            Check("app update: a locked launcher leaves the installed version ready for a retry",
+                locked && File.Exists(Path.Combine(expectedInstall, "Spanreed.dll")) && File.ReadAllText(launcher) == "old launcher"
+                && !Directory.EnumerateFiles(Path.GetDirectoryName(launcher)!, "*.tmp").Any());
+        }
+        var installed = await AppUpdater.InstallAsync(feed, appRelease, layout!, _ => AppUpdater.ExpectedPublisher);
+        Check("app update: installed beside the running version", installed == expectedInstall
+            && File.ReadAllText(Path.Combine(installed, "Spanreed.exe")) == "exe" && File.ReadAllText(Path.Combine(old, "Spanreed.exe")) == "old");
+        Check("app update: the newest installed version is the new one", layout!.NewestInstalled() == appVersion);
+        Check("app update: the spanreed command now starts the new version",
+            LauncherTests.StartsVersion(Path.Combine(installRoot, "bin", "spanreed.cmd"), appVersion.ToString()));
+        var currentLayout = new AppInstallLayout(installRoot, appVersion);
+        var resource = Path.Combine(installed, "Spanreed.pri");
+        File.Delete(resource);
+        using (var engine = new SyncEngine(new SpanreedPaths(Path.Combine(temp.FullName, "current-app-state"))))
+        {
+            var update = new UpdateCheck(feed, engine, cache);
+            var repairedCurrent = await update.RunAsync([], currentLayout, appVersion, _ => "Joseph Hanson", manual: true);
+            Check("app check: repairs a missing file even when the installed version equals the release",
+                repairedCurrent.Errors.Count == 0 && repairedCurrent.RestartFolder is null && File.Exists(resource)
+                && File.ReadAllText(resource) == "Spanreed.pri");
+            const string Listing = Api + "?per_page=100&page=1";
+            var originalListing = handler.Files[Listing];
+            var tag = $"app-v{appVersion}";
+            var zipName = $"spanreed-{appVersion}-win-x64.zip";
+            var changedDigest = new string('0', 64);
+            var replacementSums = Encoding.ASCII.GetBytes($"{changedDigest}  {zipName}\n");
+            handler.Files[Base + tag + "/SHA256SUMS.txt"] = replacementSums;
+            try
+            {
+                foreach (var source in new[] { "GitHub", "SHA256SUMS.txt" })
+                {
+                    var changedAsset = Asset(tag, zipName, appZip, source == "GitHub" ? "sha256:" + changedDigest : "none");
+                    var changedEntry = Release(tag, false, changedAsset, Asset(tag, "SHA256SUMS.txt", replacementSums), Asset(tag, "Install-Spanreed.ps1", installerGood));
+                    handler.Files[Listing] = Encoding.UTF8.GetBytes("[" + changedEntry + "]");
+                    var changedRelease = await update.RunAsync([], currentLayout, appVersion, _ => "Joseph Hanson", manual: true);
+                    Check($"app check: a different {source} digest for the same version requires a verified download",
+                        changedRelease.Errors is [var mismatchError] && mismatchError.Contains("Checksum mismatch", StringComparison.Ordinal)
+                        && changedRelease.RestartFolder is null && File.ReadAllText(resource) == "Spanreed.pri");
+                }
+            }
+            finally { handler.Files[Listing] = originalListing; }
+            File.WriteAllText(resource, "altered data");
+            var conflict = await update.RunAsync([], currentLayout, appVersion, _ => "Joseph Hanson", manual: true);
+            Check("app check: diagnoses conflicting current-version bytes and keeps them for recovery",
+                conflict.Errors is [var reason] && reason.Contains(resource, StringComparison.Ordinal) && conflict.RestartFolder is null
+                && File.ReadAllText(resource) == "altered data");
+        }
+        var fromSums = releases.Single(r => r.Tag == "app-v0.0.9");
+        string? wrongVersion = null;
+        try { await AppUpdater.InstallAsync(feed, fromSums, layout, _ => AppUpdater.ExpectedPublisher); } catch (InvalidOperationException e) { wrongVersion = e.Message; }
+        Check("app update: a payload reporting another version is refused",
+            wrongVersion?.Contains($"Spanreed.dll in app-v0.0.9 reports {appVersion}", StringComparison.Ordinal) == true
+            && !Directory.Exists(Path.Combine(installRoot, "v0.0.9")));
+        // The matching filename is the second entry. The first checksum belongs to a different asset.
+        var downloaded = Path.Combine(temp.FullName, "from-sums.zip");
+        await feed.DownloadPayloadAsync(fromSums, downloaded);
+        Check("download: a missing API digest uses the named file's SHA256SUMS entry", File.ReadAllBytes(downloaded).SequenceEqual(appZip));
+        File.Delete(downloaded);
+
+        var publishedSums = handler.Files[SumsUrl];
+        var sumsWithDigest = fromSums.Asset("SHA256SUMS.txt")! with { Sha256 = Sha(publishedSums) };
+        var withSumsDigest = fromSums with { Assets = [fromSums.Payload!, sumsWithDigest] };
+        await feed.DownloadPayloadAsync(withSumsDigest, downloaded);
+        Check("download: accepts SHA256SUMS bytes matching their published digest", File.ReadAllBytes(downloaded).SequenceEqual(appZip));
+        File.Delete(downloaded);
+
+        // The ZIP's checksum still matches. Only the checksum file's own digest can detect its changed bytes.
+        handler.Files[SumsUrl] = [.. publishedSums, (byte)'\n'];
+        var rejectedDownload = Path.Combine(temp.FullName, "changed-sums.zip");
+        before = handler.Requests;
+        string? changedSums = null;
+        try { await feed.DownloadPayloadAsync(withSumsDigest, rejectedDownload); }
+        catch (InvalidOperationException e) { changedSums = e.Message; }
+        Check("download: rejects changed SHA256SUMS bytes before fetching the ZIP",
+            changedSums?.Contains("Checksum mismatch for SHA256SUMS.txt", StringComparison.Ordinal) == true
+            && handler.Requests == before + 1 && !File.Exists(rejectedDownload));
+
+        handler.Files[SumsUrl] = Encoding.ASCII.GetBytes($"{Sha(addonGood)}  spanreed-0.0.9-win-x64.zip\n");
+        string? badSum = null;
+        try { await feed.DownloadPayloadAsync(fromSums, downloaded); }
+        catch (InvalidOperationException e) { badSum = e.Message; }
+        Check("download: an incorrect SHA256SUMS entry rejects the file", badSum?.Contains("Checksum mismatch", StringComparison.Ordinal) == true && !File.Exists(downloaded));
+
+        if (OperatingSystem.IsWindows())
+        {
+            // The oracle is .NET's own reader of the embedded signer certificate; it doesn't check the chain.
+            static string EmbeddedSigner(string path)
+            {
+#pragma warning disable SYSLIB0057
+                using var signed = X509Certificate.CreateFromSignedFile(path);
+                using var embedded = new X509Certificate2(signed);
+#pragma warning restore SYSLIB0057
+                return embedded.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
+            }
+            var coreclr = Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "coreclr.dll");
+            var expected = EmbeddedSigner(coreclr);
+            var publisher = Authenticode.Publisher(coreclr);
+            Console.WriteLine($"  coreclr.dll signer: {publisher ?? "(none)"}; embedded certificate: {expected}");
+            Check("authenticode: a runtime file signed by Microsoft names its signer", publisher is not null && publisher == expected);
+            Check("authenticode: an unsigned file has no publisher", Authenticode.Publisher(Path.Combine(installed, "Spanreed.exe")) is null);
+
+            // The app updater trusts the release's signed Install-Spanreed.ps1, so scripts must verify too.
+            // Windows ships PowerShell modules with embedded signature blocks.
+            var scriptRoots = new[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "Modules"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsPowerShell", "Modules"),
+            };
+            var walk = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+            var signedScript = scriptRoots.Where(Directory.Exists)
+                .SelectMany(r => Directory.EnumerateFiles(r, "*.psm1", walk))
+                .FirstOrDefault(f => File.ReadLines(f).Contains("# SIG # Begin signature block", StringComparer.Ordinal))
+                ?? throw new FileNotFoundException("The Windows signature test needs a signed PowerShell module.");
+            var scriptPublisher = Authenticode.Publisher(signedScript);
+            Check("authenticode: a signed PowerShell script names its signer", scriptPublisher == EmbeddedSigner(signedScript));
+            var copy = Path.Combine(temp.FullName, "tampered.psm1");
+            File.WriteAllText(copy, File.ReadAllText(signedScript).Insert(0, "# changed\r\n"));
+            Check("authenticode: a changed script has no publisher", Authenticode.Publisher(copy) is null);
         }
     }
     finally
@@ -266,9 +796,11 @@ sealed class FakeHandler : HttpMessageHandler
 {
     public HttpStatusCode Status { get; set; }
     public string LastBody { get; private set; } = "";
+    public Func<CancellationToken, Task>? BeforeResponse { get; set; }
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         LastBody = await request.Content!.ReadAsStringAsync(ct);
+        if (BeforeResponse is { } beforeResponse) await beforeResponse(ct);
         return new HttpResponseMessage(Status);
     }
 }
@@ -284,4 +816,25 @@ sealed class ProtoWriter
     public void Fixed32(int field) { Tag(field, 5); _bytes.AddRange([1, 2, 3, 4]); }
     public void String(int field, string s) { var b = Encoding.UTF8.GetBytes(s); Tag(field, 2); Raw((ulong)b.Length); _bytes.AddRange(b); }
     public void Message(int field, Action<ProtoWriter> build) { var inner = new ProtoWriter(); build(inner); var b = inner.ToArray(); Tag(field, 2); Raw((ulong)b.Length); _bytes.AddRange(b); }
+}
+
+/// <summary>Serves fixed responses by URL, like GitHub's API and release downloads.</summary>
+sealed class ReleaseHandler : HttpMessageHandler
+{
+    public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
+    public List<string> UserAgents { get; } = [];
+    public int Requests { get; private set; }
+    public Action<string>? BeforeResponse { get; set; }
+    public Func<string, HttpContent?>? ContentFor { get; set; }
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        Requests++;
+        BeforeResponse?.Invoke(request.RequestUri!.ToString());
+        UserAgents.Add(request.Headers.UserAgent.ToString());
+        if (ContentFor?.Invoke(request.RequestUri!.AbsoluteUri) is { } content)
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        return Task.FromResult(Files.TryGetValue(request.RequestUri!.ToString(), out var bytes)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
 }

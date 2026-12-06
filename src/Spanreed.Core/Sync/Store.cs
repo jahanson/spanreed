@@ -19,6 +19,8 @@ public sealed class SpanreedSettings
     public string? Endpoint { get; set; }
     public List<string> ExtraRoots { get; set; } = [];
     public bool ForeverOnly { get; set; } = true;
+    /// <summary>Check GitHub releases at start and every six hours, update the addon and install new app versions.</summary>
+    public bool AutoUpdate { get; set; } = true;
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
