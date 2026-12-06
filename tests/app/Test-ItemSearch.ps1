@@ -43,6 +43,81 @@ function Find-Element {
     $Within.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Get-DemoWindow {
+    param([Diagnostics.Process] $Process)
+    Wait-ForValue "the $($Process.ProcessName) window" {
+        $Process.Refresh()
+        if ($Process.MainWindowHandle -ne [IntPtr]::Zero) {
+            [Windows.Automation.AutomationElement]::FromHandle($Process.MainWindowHandle)
+        }
+    }
+}
+
+function Close-DemoWindow {
+    param([Diagnostics.Process] $Process)
+    if ($Process -and -not $Process.HasExited) {
+        $null = $Process.CloseMainWindow()
+        if (-not $Process.WaitForExit(5000)) {
+            $Process.Kill()
+            $Process.WaitForExit()
+        }
+    }
+}
+
+function Test-ManualSyncRecovery {
+    param([string] $DataRoot)
+    $previousRoot = $env:SPANREED_HOME
+    $env:SPANREED_HOME = $DataRoot
+    $database = Join-Path $DataRoot 'items.json'
+    $lock = $null
+    $replayLock = $null
+    $process = $null
+    try {
+        $lock = [IO.File]::Open($database, 'Open', 'Read', 'None')
+        $replayLock = [IO.File]::Open("$database.tmp", 'Create', 'ReadWrite', 'None')
+        $process = Start-Process -FilePath $app.FullName -ArgumentList '--no-handoff' -PassThru
+        $window = Get-DemoWindow $process
+        $null = Wait-ForValue 'the initial database load to fail' { Find-Element $name "Couldn't watch the game folder" }
+        $button = Find-Element -Property $id -Value 'SyncButton' -Within $window
+        $invoke = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+        $invoke.Invoke()
+        $null = Wait-ForValue 'the manual sync warning and an enabled Sync now button' {
+            (Find-Element $name "Couldn't sync") -and $button.Current.IsEnabled -and
+            (Find-Element $id 'Message').Current.Name -like '*Sync now*'
+        }
+
+        # Remove the placeholder to start journal replay. Its write stays blocked until the next retry.
+        $lock.Dispose()
+        Remove-Item -LiteralPath $database
+        $invoke.Invoke()
+        $null = Wait-ForValue 'the manual sync warning for the blocked journal replay' {
+            (Find-Element $name "Couldn't sync") -and $button.Current.IsEnabled -and
+            (Find-Element $id 'Message').Current.Name -like '*items.json.tmp*'
+        }
+        # Only release the write lock. Neither the watcher nor an Items query has triggered a load.
+        $replayLock.Dispose()
+        $invoke.Invoke()
+        $null = Wait-ForValue 'the successful manual retry to dismiss its warning' {
+            $button.Current.IsEnabled -and -not (Find-Element $name "Couldn't sync") -and [IO.File]::Exists($database)
+        }
+        $saved = [IO.File]::ReadAllText($database) | ConvertFrom-Json
+        if ($saved.items.'42'.looted -ne 7 -or $saved.holders.'_forever_|Rin'.places.bags.items.'40' -ne 1) {
+            throw 'Manual retry must recover seven Jade from the journal and one held Amber from the unchanged inventory.'
+        }
+        (Find-Element $id 'ItemsTab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        $null = Wait-ForValue 'both recovered items to appear with their inventory counts' {
+            (Find-Element $name 'Amber, #40, 1 held') -and (Find-Element $name 'Jade, #42, 2 held')
+        }
+        Write-Output 'Passed locked manual sync and Sync now recovery from the journal and unchanged game save.'
+    }
+    finally {
+        if ($lock) { $lock.Dispose() }
+        if ($replayLock) { $replayLock.Dispose() }
+        Close-DemoWindow $process
+        $env:SPANREED_HOME = $previousRoot
+    }
+}
+
 function Write-DemoSave {
     param([long] $BagTime, [string] $Catalog, [int] $ExtraItemCount = 0)
     $extraItems = for ($i = 0; $i -lt $ExtraItemCount; $i++) {
@@ -114,6 +189,8 @@ function Test-ItemContrast {
 }
 
 $app = Get-Item -LiteralPath $AppPath
+$id = [Windows.Automation.AutomationElement]::AutomationIdProperty
+$name = [Windows.Automation.AutomationElement]::NameProperty
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ("spanreed-search-" + [Guid]::NewGuid().ToString('N'))
 $demoGame = Join-Path $fixture 'World of Warcraft'
 $savedDirectory = Join-Path $demoGame '_forever_\WTF\Account\DEMO\SavedVariables'
@@ -134,24 +211,21 @@ try {
     # must also be retryable if the temporary file cannot be written.
     $itemsPath = Join-Path $demoHome 'items.json'
     [IO.File]::WriteAllText($itemsPath, '{}')
-    $itemsLock = [IO.File]::Open($itemsPath, 'Open', 'Read', 'None')
     $journal = New-Item -ItemType Directory -Path (Join-Path $demoHome 'journal')
     $loot = @{
         source = 'old-ui'
         flavor = '_forever_'
-        event  = @{ seq = 1; t = $firstScan.ToUnixTimeSeconds(); k = 'loot'; c = 'Rin'; item = 42; name = 'Jade' }
+        event  = @{ seq = 1; t = $firstScan.ToUnixTimeSeconds(); k = 'loot'; c = 'Rin'; item = 42; name = 'Jade'; count = 7 }
     } | ConvertTo-Json -Depth 3 -Compress
     [IO.File]::WriteAllText((Join-Path $journal.FullName "events-$($firstScan.ToString('yyyy-MM-dd')).jsonl"), $loot)
+    # Run manual and search recovery in separate app instances so neither can warm the other's item cache.
+    $manualHome = Join-Path $fixture 'manual-state'
+    Copy-Item -LiteralPath $demoHome -Destination $manualHome -Recurse
+    Test-ManualSyncRecovery $manualHome
+    $itemsLock = [IO.File]::Open($itemsPath, 'Open', 'Read', 'None')
     $storageLock = [IO.File]::Open((Join-Path $demoHome 'items.json.tmp'), 'Create', 'ReadWrite', 'None')
     $process = Start-Process -FilePath $app.FullName -ArgumentList '--no-handoff' -PassThru
-    $window = Wait-ForValue 'the app window' {
-        $process.Refresh()
-        if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
-            [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
-        }
-    }
-    $id = [Windows.Automation.AutomationElement]::AutomationIdProperty
-    $name = [Windows.Automation.AutomationElement]::NameProperty
+    $window = Get-DemoWindow $process
     $shell = New-Object -ComObject WScript.Shell
     $tab = Wait-ForValue 'Items tab' { Find-Element $id 'ItemsTab' }
     $null = Wait-ForValue 'the initial database load to fail' { Find-Element $name "Couldn't watch the game folder" }
@@ -212,13 +286,7 @@ try {
 finally {
     if ($itemsLock) { $itemsLock.Dispose() }
     if ($storageLock) { $storageLock.Dispose() }
-    if ($process -and -not $process.HasExited) {
-        $null = $process.CloseMainWindow()
-        if (-not $process.WaitForExit(5000)) {
-            $process.Kill()
-            $process.WaitForExit()
-        }
-    }
+    Close-DemoWindow $process
     $env:SPANREED_HOME = $previousDataRoot
     $resolvedFixture = (Resolve-Path -LiteralPath $fixture).ProviderPath
     if ([IO.Path]::GetDirectoryName($resolvedFixture) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and

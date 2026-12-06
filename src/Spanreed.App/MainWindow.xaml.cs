@@ -18,6 +18,7 @@ namespace Spanreed.App;
 public sealed partial class MainWindow : Window
 {
     private const int FeedLimit = 500;
+    private const string SyncError = "Couldn't sync";
     private const string ItemSearchError = "Couldn't search items";
     private const string ItemDetailError = "Couldn't load item details";
     private readonly SyncEngine _engine;
@@ -420,8 +421,14 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Run(() => _engine.RescanAsync());
+            if (Notice.Title == SyncError) Notice.IsOpen = false;
             _lastSync = DateTimeOffset.Now;
             UpdateStats();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowNotice(InfoBarSeverity.Warning, SyncError,
+                $"Check that Spanreed can access the file, then select Sync now to try again. {ex.Message}");
         }
         finally
         {
