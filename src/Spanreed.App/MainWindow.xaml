@@ -24,7 +24,7 @@
         <!-- Title bar -->
         <Grid x:Name="AppTitleBar" Padding="18,0,150,0">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Image Source="ms-appx:///Assets/RubyReed.ico" Width="24" Height="24" />
+                <Image Source="ms-appx:///Assets/RubyReed.png" Width="24" Height="24" />
                 <TextBlock Text="Spanreed" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource SrForeground}" VerticalAlignment="Center" />
                 <TextBlock Text="WoW Forever sync" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
             </StackPanel>

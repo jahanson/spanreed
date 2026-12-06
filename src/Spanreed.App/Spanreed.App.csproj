@@ -24,7 +24,7 @@
     <ProjectReference Include="..\Spanreed.Core\Spanreed.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Content Update="$(ApplicationIcon)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="$(ApplicationIcon);Assets\RubyReed.scale-*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Unpackaged publish skips the .pri (hub lesson): without it no XAML loads. -->
   <Target Name="PublishProjectPri" AfterTargets="ComputeResolvedFilesToPublishList">
