@@ -59,6 +59,13 @@ public sealed class FeedRunKeys
 {
     private Dictionary<string, string> _runOf = new(StringComparer.Ordinal);
 
+    /// <summary>Carry the tail run's key forward even when one ingest batch evicts every previously visible event.</summary>
+    public void OnEvicted(SpanreedEvent evicted, SpanreedEvent oldestRetained)
+    {
+        if (_runOf.Remove(FeedGrouping.KeyOf(evicted), out var key) && FeedGrouping.SameRun(evicted, oldestRetained))
+            _runOf[FeedGrouping.KeyOf(oldestRetained)] = key;
+    }
+
     /// <summary>Keys for <paramref name="rows"/> (from <see cref="FeedGrouping.Group"/>), in the same order.</summary>
     public string[] Assign(IReadOnlyList<SpanreedEvent> newestFirst, IReadOnlyList<FeedRange> rows)
     {
@@ -73,8 +80,7 @@ public sealed class FeedRunKeys
                 keys[r] = FeedGrouping.KeyOf(newestFirst[row.Start]);
                 continue;
             }
-            // Events only join at the top and leave from the bottom, so when a run goes on from an earlier one,
-            // its oldest event was in that run. Keys stay unique for the app's reconcile.
+            // The oldest member carries the previous row key while the run continues.
             string oldest = FeedGrouping.KeyOf(newestFirst[row.Start + row.Count - 1]);
             string key = _runOf.TryGetValue(oldest, out var earlier) && taken.Add(earlier) ? earlier : "run:" + oldest;
             taken.Add(key);

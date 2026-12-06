@@ -123,6 +123,24 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     Check("feed: a run seen for the first time is keyed by its oldest event",
         RunKey(new FeedRunKeys(), Window(3, 8)) == "run:feed:3");
 
+    // Ingest refreshes once per batch. An addon sync can replace all 500 visible events before the next refresh.
+    var fullWindow = Enumerable.Range(1, 500).Reverse().Select(seq => eight[0] with { Seq = seq }).ToList();
+    var batchKeys = new FeedRunKeys();
+    string expandedKey = RunKey(batchKeys, fullWindow);
+    void PushAtLimit(SpanreedEvent e)
+    {
+        fullWindow.Insert(0, e);
+        batchKeys.OnEvicted(fullWindow[^1], fullWindow[^2]);
+        fullWindow.RemoveAt(fullWindow.Count - 1);
+    }
+    for (int seq = 501; seq <= 1000; seq++) PushAtLimit(eight[0] with { Seq = seq });
+    Check("feed: an uninterrupted run stays expanded when one batch replaces all 500 events",
+        RunKey(batchKeys, fullWindow) == expandedKey);
+    PushAtLimit(eight[0] with { Seq = 1001, Source = "other" });
+    for (int seq = 1002; seq <= 1501; seq++) PushAtLimit(eight[0] with { Seq = seq });
+    Check("feed: a source change within a batch starts a new run even if the separator has left the window",
+        RunKey(batchKeys, fullWindow) != expandedKey);
+
     // Gold before the run was 8g 87s 71c. Changes: +2s 65c, -20s, -20s, +4s 35c, +31s 57c, +25s 87c.
     var gold = NewestFirst(Ev(1, "money", ", [\"money\"] = 89036, [\"delta\"] = 265") + Ev(2, "money", ", [\"money\"] = 87036, [\"delta\"] = -2000")
         + Ev(3, "money", ", [\"money\"] = 85036, [\"delta\"] = -2000") + Ev(4, "money", ", [\"money\"] = 85471, [\"delta\"] = 435")

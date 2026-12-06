@@ -159,6 +159,7 @@ public sealed partial class MainWindow : Window
         _events.Insert(0, e);
         if (_events.Count > FeedLimit)
         {
+            _runKeys.OnEvicted(_events[^1], _events[^2]);
             _keys.Remove(FeedItem.KeyOf(_events[^1]));
             _events.RemoveAt(_events.Count - 1);
         }
