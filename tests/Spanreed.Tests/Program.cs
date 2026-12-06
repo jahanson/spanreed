@@ -154,7 +154,7 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         + Ev(5, "loot", ", [\"name\"] = \"Copper Ore\", [\"count\"] = 2") + Ev(6, "loot", ", [\"name\"] = \"Rough Stone\"")
         + Ev(7, "loot", ", [\"name\"] = \"Linen Cloth\", [\"count\"] = 1"));
     Check("feed: a loot run totals each item, largest first, and counts the rest",
-        EventFormatter.DescribeRun(loots) is { Title: "Looted 7 times", Detail: "Linen Cloth x6 · Copper Ore x3 · Malachite · 1 more" });
+        EventFormatter.DescribeRun(loots) is { Title: "Looted 7 times", Detail: "Linen Cloth x6 · Copper Ore x3 · Malachite", More: "1 more" });
 
     var reloadRun = NewestFirst(string.Concat(Enumerable.Range(1, 6).Select(i =>
         Ev(i, "reload", $"{(i % 3 == 0 ? ", [\"sync\"] = true" : "")}, [\"zone\"] = \"Stranglethorn Vale\", [\"money\"] = 88771"))));

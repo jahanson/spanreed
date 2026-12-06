@@ -17,7 +17,8 @@ public sealed class FeedItem
         var text = EventFormatter.Describe(e);
         Title = text.Title;
         Glyph = text.Glyph;
-        Detail = WithCharacter(text.Detail, e.Character);
+        Detail = text.Detail;
+        DetailTail = Tail(text, e.Character);
         TimeText = Clock(e.Time);
         Key = KeyOf(e);
         GlyphBrush = BrushFor(e.Kind);
@@ -26,6 +27,7 @@ public sealed class FeedItem
     public string Key { get; }
     public string Title { get; }
     public string Detail { get; }
+    public string DetailTail { get; }
     public string TimeText { get; }
     public string Glyph { get; }
     public Brush GlyphBrush { get; }
@@ -34,7 +36,14 @@ public sealed class FeedItem
 
     internal static string Clock(DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
 
-    internal static string WithCharacter(string detail, string character) => detail.Length > 0 ? $"{detail}  ·  {character}" : character;
+    // What follows the detail and must stay visible: a capped list's "2 more", then the character. The detail
+    // itself shortens first when the row is narrow.
+    internal static string Tail(EventText text, string character)
+    {
+        string more = text.More.Length > 0 ? $" · {text.More}" : "";
+        if (character.Length == 0) return more;
+        return text.Detail.Length > 0 || more.Length > 0 ? $"{more}  ·  {character}" : character;
+    }
 
     internal static Brush BrushFor(string kind) => (Brush)Application.Current.Resources[kind switch
     {
@@ -68,6 +77,7 @@ public sealed class FeedRow : INotifyPropertyChanged
     public Brush GlyphBrush { get; }
     public string Title { get; private set => Set(ref field, value); } = "";
     public string Detail { get; private set => Set(ref field, value); } = "";
+    public string DetailTail { get; private set => Set(ref field, value); } = "";
     public string TimeText { get; private set => Set(ref field, value); } = "";
     public ObservableCollection<FeedItem> Lines { get; } = [];
 
@@ -94,7 +104,8 @@ public sealed class FeedRow : INotifyPropertyChanged
         {
             var text = EventFormatter.DescribeRun(newestFirst);
             Title = text.Title;
-            Detail = FeedItem.WithCharacter(text.Detail, newest.Character);
+            Detail = text.Detail;
+            DetailTail = FeedItem.Tail(text, newest.Character);
             TimeText = $"{FeedItem.Clock(newestFirst[^1].Time)}–{FeedItem.Clock(newest.Time)}";
             if (IsExpanded) SyncLines();
         }
@@ -103,6 +114,7 @@ public sealed class FeedRow : INotifyPropertyChanged
             var line = new FeedItem(newest);
             Title = line.Title;
             Detail = line.Detail;
+            DetailTail = line.DetailTail;
             TimeText = line.TimeText;
         }
     }
@@ -119,8 +131,8 @@ public sealed class FeedRow : INotifyPropertyChanged
 
     // Screen readers read a list item's ToString().
     public override string ToString() => IsGroup
-        ? $"{Title}, {Detail}, {TimeText}, {(IsExpanded ? "expanded" : "collapsed")}"
-        : $"{Title}, {Detail}, {TimeText}";
+        ? $"{Title}, {Detail}{DetailTail}, {TimeText}, {(IsExpanded ? "expanded" : "collapsed")}"
+        : $"{Title}, {Detail}{DetailTail}, {TimeText}";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

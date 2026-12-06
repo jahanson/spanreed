@@ -3,7 +3,11 @@ using System.Text.Json;
 
 namespace Spanreed.Core.Sync;
 
-public readonly record struct EventText(string Title, string Detail, string Glyph);
+/// <summary>
+/// A feed line's text. <see cref="More"/> ("2 more") belongs after <see cref="Detail"/> when a run's list was
+/// capped; the app keeps it visible and shortens the list instead.
+/// </summary>
+public readonly record struct EventText(string Title, string Detail, string Glyph, string More = "");
 
 /// <summary>Turns events into the one-line text the feed shows. Glyphs are Segoe Fluent Icons code points.</summary>
 public static class EventFormatter
@@ -37,13 +41,13 @@ public static class EventFormatter
         return newest.Kind switch
         {
             "money" => MoneyRun(newestFirst, count, glyph),
-            "loot" => new($"Looted {count} times", Tally(newestFirst), glyph),
-            "zone" => new($"Changed zones {count} times", FirstSeen(newestFirst, e => e.Text("zone")), glyph),
-            "quest_accepted" => new($"Accepted {count} quests", FirstSeen(newestFirst, Quest), glyph),
+            "loot" => Listed($"Looted {count} times", Tally(newestFirst), glyph),
+            "zone" => Listed($"Changed zones {count} times", FirstSeen(newestFirst, e => e.Text("zone")), glyph),
+            "quest_accepted" => Listed($"Accepted {count} quests", FirstSeen(newestFirst, Quest), glyph),
             "quest_done" => new($"Turned in {count} quests", Join(
                 Sum(newestFirst, "xp") is long xp and > 0 ? string.Create(CultureInfo.InvariantCulture, $"{xp:N0} XP") : null,
                 Sum(newestFirst, "reward") is long r and > 0 ? Money(r) : null), glyph),
-            "death" => new($"Died {count} times", FirstSeen(newestFirst, e => e.Text("zone")), glyph),
+            "death" => Listed($"Died {count} times", FirstSeen(newestFirst, e => e.Text("zone")), glyph),
             "reload" => ReloadRun(newestFirst, count, glyph),
             _ => new($"{count} {newest.Kind} events", $"Latest: {Describe(newest).Title}", glyph),
         };
@@ -70,6 +74,8 @@ public static class EventFormatter
         return new($"Reloaded the UI {count} times", Join(from, place), glyph);
     }
 
+    private static EventText Listed(string title, (string List, string More) items, string glyph) => new(title, items.List, glyph, items.More);
+
     private static long Sum(IReadOnlyList<SpanreedEvent> events, string field)
     {
         long total = 0;
@@ -80,7 +86,7 @@ public static class EventFormatter
     private const int RunListLimit = 3;
 
     // Item totals across the run, largest first; ties keep the order they were first looted.
-    private static string Tally(IReadOnlyList<SpanreedEvent> newestFirst)
+    private static (string List, string More) Tally(IReadOnlyList<SpanreedEvent> newestFirst)
     {
         var totals = new List<(string Name, long Count)>();
         var index = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -102,7 +108,7 @@ public static class EventFormatter
     }
 
     // Distinct values in the order they first appeared (oldest first).
-    private static string FirstSeen(IReadOnlyList<SpanreedEvent> newestFirst, Func<SpanreedEvent, string?> value)
+    private static (string List, string More) FirstSeen(IReadOnlyList<SpanreedEvent> newestFirst, Func<SpanreedEvent, string?> value)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var list = new List<string>();
@@ -113,9 +119,9 @@ public static class EventFormatter
         return Capped(list);
     }
 
-    private static string Capped(List<string> items) => items.Count <= RunListLimit
-        ? Join([.. items])
-        : Join([.. items.Take(RunListLimit), string.Create(CultureInfo.InvariantCulture, $"{items.Count - RunListLimit} more")]);
+    private static (string List, string More) Capped(List<string> items) => items.Count <= RunListLimit
+        ? (Join([.. items]), "")
+        : (Join([.. items.Take(RunListLimit)]), string.Create(CultureInfo.InvariantCulture, $"{items.Count - RunListLimit} more"));
 
     // The addon's record of which game APIs this client has; the world catalog is built around it.
     private static EventText Probe(SpanreedEvent e)

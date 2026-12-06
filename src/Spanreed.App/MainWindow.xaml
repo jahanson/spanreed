@@ -184,7 +184,15 @@
                                             </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                                 <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="14" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{x:Bind Detail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                                <!-- Left-aligned, so the tail follows the detail; when the row is narrow the detail shortens and the tail stays. -->
+                                                <Grid HorizontalAlignment="Left">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{x:Bind Detail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind DetailTail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" />
+                                                </Grid>
                                             </StackPanel>
                                             <TextBlock Grid.Column="2" Text="{x:Bind TimeText, Mode=OneWay}" FontFamily="{StaticResource SrMono}" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
                                             <FontIcon Grid.Column="3" Glyph="{x:Bind ChevronGlyph, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}"
@@ -204,7 +212,14 @@
                                                             </Grid.ColumnDefinitions>
                                                             <StackPanel VerticalAlignment="Center" Spacing="1">
                                                                 <TextBlock Text="{x:Bind Title}" FontSize="13" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{x:Bind Detail}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                                                <Grid HorizontalAlignment="Left">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock Text="{x:Bind Detail}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                                                    <TextBlock Grid.Column="1" Text="{x:Bind DetailTail}" FontSize="12" Foreground="{StaticResource SrMuted}" />
+                                                                </Grid>
                                                             </StackPanel>
                                                             <TextBlock Grid.Column="1" Text="{x:Bind TimeText}" FontFamily="{StaticResource SrMono}" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
                                                         </Grid>
