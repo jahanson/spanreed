@@ -11,7 +11,7 @@ using Spanreed.Core.Sync;
 using Spanreed.Core.Updates;
 using Spanreed.Core.Wow;
 using Windows.Graphics;
-using Windows.System;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace Spanreed.App;
 
