@@ -30,7 +30,7 @@ public sealed class FeedItem
     public string Glyph { get; }
     public Brush GlyphBrush { get; }
 
-    public static string KeyOf(SpanreedEvent e) => $"{e.Source}:{e.Seq}";
+    public static string KeyOf(SpanreedEvent e) => FeedGrouping.KeyOf(e);
 
     internal static string Clock(DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
 

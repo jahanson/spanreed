@@ -86,8 +86,8 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
 
     // --- Live feed: runs of more than 5 same-kind events collapse into one summary row ---
     // Events are built chronologically like the addon writes them; the feed lists them newest first.
-    static List<SpanreedEvent> NewestFirst(string events) =>
-        [.. Enumerable.Reverse(EventReader.Read(System.Text.Encoding.UTF8.GetBytes($"SpanreedDB = {{ [\"id\"] = \"feed\", [\"events\"] = {{ {events} }} }}"),
+    static List<SpanreedEvent> NewestFirst(string events, string source = "feed") =>
+        [.. Enumerable.Reverse(EventReader.Read(System.Text.Encoding.UTF8.GetBytes($"SpanreedDB = {{ [\"id\"] = \"{source}\", [\"events\"] = {{ {events} }} }}"),
             "ACCOUNT", "_forever_", "1.60.1.71309")!.Events)];
     static string Ev(int seq, string kind, string extra, string character = "Veriwind") =>
         $"{{ [\"seq\"] = {seq}, [\"t\"] = {1764900000 + seq * 7}, [\"k\"] = \"{kind}\", [\"c\"] = \"{character}\"{extra} }}, ";
@@ -104,6 +104,24 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         Ev(i, "money", ", [\"money\"] = 100, [\"delta\"] = 1", i <= 3 ? "Veriwind" : "Ixchel"))));
     Check("feed: a run is one character's; 3 + 3 from two characters stay as single rows",
         FeedGrouping.Group(twoCharacters).Count == 6);
+    // The same name from two addon sources (another flavor or account) is not one gold stream.
+    var twoSources = NewestFirst(string.Concat(Enumerable.Range(4, 3).Select(i => Ev(i, "money", ", [\"money\"] = 100, [\"delta\"] = 1"))), "classic")
+        .Concat(NewestFirst(string.Concat(Enumerable.Range(1, 3).Select(i => Ev(i, "money", ", [\"money\"] = 100, [\"delta\"] = 1"))), "forever")).ToList();
+    Check("feed: a run is one addon source's; 3 + 3 from two sources stay as single rows",
+        FeedGrouping.Group(twoSources).Count == 6);
+
+    // A run keeps its key while events join at the top and the 500-event limit drops its oldest, so an
+    // expanded run stays open. Seq 1-8 are money changes; each window is what the feed holds at that moment.
+    var eight = NewestFirst(string.Concat(Enumerable.Range(1, 8).Select(i => Ev(i, "money", $", [\"money\"] = {100 + i}, [\"delta\"] = 1"))));
+    List<SpanreedEvent> Window(int from, int to) => [.. eight.Where(e => e.Seq >= from && e.Seq <= to)];
+    string RunKey(FeedRunKeys keys, List<SpanreedEvent> feed) => keys.Assign(feed, FeedGrouping.Group(feed)).Single();
+    var runKeys = new FeedRunKeys();
+    string firstKey = RunKey(runKeys, Window(1, 6));
+    Check("feed: a run's key holds as it grows (seq 7 in), loses its oldest (seq 1 out) and does both (seq 8 in, 2 out)",
+        firstKey == "run:feed:1" && RunKey(runKeys, Window(1, 7)) == firstKey && RunKey(runKeys, Window(2, 7)) == firstKey
+        && RunKey(runKeys, Window(3, 8)) == firstKey);
+    Check("feed: a run seen for the first time is keyed by its oldest event",
+        RunKey(new FeedRunKeys(), Window(3, 8)) == "run:feed:3");
 
     // Gold before the run was 8g 87s 71c. Changes: +2s 65c, -20s, -20s, +4s 35c, +31s 57c, +25s 87c.
     var gold = NewestFirst(Ev(1, "money", ", [\"money\"] = 89036, [\"delta\"] = 265") + Ev(2, "money", ", [\"money\"] = 87036, [\"delta\"] = -2000")

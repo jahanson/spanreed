@@ -27,6 +27,7 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
     // The feed's events, newest first. Feed shows them grouped; runs of one kind collapse into one row.
     private readonly List<SpanreedEvent> _events = [];
+    private readonly FeedRunKeys _runKeys = new();
     private DateTimeOffset? _lastSync;
     private int _today;
     private bool _started;
@@ -165,15 +166,13 @@ public sealed partial class MainWindow : Window
         if (countToday && e.Time.ToLocalTime().Date == DateTime.Today) _today++;
     }
 
-    // Display-only: a run of more than five same-kind events shows as one row keyed by its oldest event, so
-    // it keeps its row (and its expanded state) while new events join it at the top.
+    // Display-only: a run of more than five same-kind events shows as one row. The run keeps its key, and so
+    // its row and expanded state, while new events join it at the top and the feed limit trims its oldest.
     private void RefreshFeed()
     {
-        var rows = FeedGrouping.Group(_events).Select(r =>
-        {
-            var events = _events.GetRange(r.Start, r.Count).ToArray();
-            return (Key: r.IsRun ? $"run:{FeedItem.KeyOf(events[^1])}" : FeedItem.KeyOf(events[0]), Events: events);
-        }).ToList();
+        var ranges = FeedGrouping.Group(_events);
+        var keys = _runKeys.Assign(_events, ranges);
+        var rows = ranges.Select((r, i) => (Key: keys[i], Events: _events.GetRange(r.Start, r.Count).ToArray())).ToList();
         FeedRows.Reconcile(Feed, rows, row => row.Key, row => row.Key, row => new FeedRow(row.Key, row.Events), (row, d) => row.Update(d.Events));
     }
 

@@ -37,6 +37,51 @@ public static class FeedGrouping
         return rows;
     }
 
+    /// <summary>
+    /// Same kind, same character and the same addon source: a character name alone can repeat across game
+    /// flavors or accounts, and a gold run's balances must come from one stream.
+    /// </summary>
     public static bool SameRun(SpanreedEvent a, SpanreedEvent b) =>
-        string.Equals(a.Kind, b.Kind, StringComparison.Ordinal) && string.Equals(a.Character, b.Character, StringComparison.Ordinal);
+        string.Equals(a.Kind, b.Kind, StringComparison.Ordinal)
+        && string.Equals(a.Character, b.Character, StringComparison.Ordinal)
+        && string.Equals(a.Source, b.Source, StringComparison.Ordinal);
+
+    /// <summary>An event's identity: its addon source and sequence number.</summary>
+    public static string KeyOf(SpanreedEvent e) => $"{e.Source}:{e.Seq}";
+}
+
+/// <summary>
+/// Gives each feed row a key that lasts. A single event's key is its own. A collapsed run keeps the key it was
+/// first given while new events join it at the top and the feed limit drops its oldest events at the bottom,
+/// so the app keeps the run's row, and whether it is expanded, across refreshes.
+/// </summary>
+public sealed class FeedRunKeys
+{
+    private Dictionary<string, string> _runOf = new(StringComparer.Ordinal);
+
+    /// <summary>Keys for <paramref name="rows"/> (from <see cref="FeedGrouping.Group"/>), in the same order.</summary>
+    public string[] Assign(IReadOnlyList<SpanreedEvent> newestFirst, IReadOnlyList<FeedRange> rows)
+    {
+        var keys = new string[rows.Count];
+        var next = new Dictionary<string, string>(StringComparer.Ordinal);
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        for (int r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            if (!row.IsRun)
+            {
+                keys[r] = FeedGrouping.KeyOf(newestFirst[row.Start]);
+                continue;
+            }
+            // Events only join at the top and leave from the bottom, so when a run goes on from an earlier one,
+            // its oldest event was in that run. Keys stay unique for the app's reconcile.
+            string oldest = FeedGrouping.KeyOf(newestFirst[row.Start + row.Count - 1]);
+            string key = _runOf.TryGetValue(oldest, out var earlier) && taken.Add(earlier) ? earlier : "run:" + oldest;
+            taken.Add(key);
+            keys[r] = key;
+            for (int i = row.Start; i < row.Start + row.Count; i++) next[FeedGrouping.KeyOf(newestFirst[i])] = key;
+        }
+        _runOf = next;
+        return keys;
+    }
 }
