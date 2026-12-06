@@ -303,6 +303,27 @@
 
                         <!-- Items: search on the left, the chosen item's details on the right. -->
                         <Grid x:Name="ItemsView" Grid.Row="1" Visibility="Collapsed">
+                            <Grid.Resources>
+                                <!-- The search box's focus line and the checked filter use the ruby accent, like the tabs. -->
+                                <LinearGradientBrush x:Key="TextControlBorderBrushFocused" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,2">
+                                    <LinearGradientBrush.RelativeTransform>
+                                        <ScaleTransform ScaleY="-1" CenterY="0.5" />
+                                    </LinearGradientBrush.RelativeTransform>
+                                    <LinearGradientBrush.GradientStops>
+                                        <GradientStop Offset="1.0" Color="#FFFB7185" />
+                                        <GradientStop Offset="1.0" Color="{StaticResource ControlStrokeColorDefault}" />
+                                    </LinearGradientBrush.GradientStops>
+                                </LinearGradientBrush>
+                                <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="SrRuby" />
+                                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="SrRuby" />
+                                <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="SrRuby" />
+                                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="SrRuby" />
+                                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="SrRuby" />
+                                <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="SrRuby" />
+                                <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="SrBackground" />
+                                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="SrBackground" />
+                                <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="SrBackground" />
+                            </Grid.Resources>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" MinWidth="230" />
                                 <ColumnDefinition Width="1.25*" />
@@ -350,7 +371,7 @@
                             </Grid>
                             <ScrollViewer x:Name="ItemDetailScroll" Grid.Column="1" Padding="22,18,22,18">
                                 <Grid>
-                                    <ContentControl x:Name="ItemDetailHost" ContentTemplate="{StaticResource ItemDetailTemplate}"
+                                    <ContentControl x:Name="ItemDetailHost" ContentTemplate="{StaticResource ItemDetailTemplate}" Visibility="Collapsed"
                                                     HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch" IsTabStop="False" />
                                     <StackPanel x:Name="ItemDetailEmpty" Spacing="10" MaxWidth="320" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,60,0,0">
                                         <FontIcon Glyph="&#xE7B8;" FontSize="26" Foreground="{StaticResource SrRuby}" HorizontalAlignment="Center" />

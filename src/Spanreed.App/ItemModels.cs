@@ -88,7 +88,7 @@ public sealed class ItemDetailModel
         var culture = CultureInfo.CurrentCulture;
         Id = hit.Id;
         Name = hit.Name;
-        NameBrush = hit.Named ? ItemBrushes.Quality(hit.Quality) : ItemBrushes.Resource("SrForeground");
+        NameBrush = hit.Named ? ItemBrushes.Quality(hit.Quality) : ItemBrushes.Resource("SrMuted");
         Subtitle = Join(ItemText.Quality(hit.Quality), hit.Type, hit.Subtype, ItemText.EquipSlot(details?.Equip),
             $"#{hit.Id.ToString(CultureInfo.InvariantCulture)}");
         HeldText = hit.Held.ToString("N0", culture);

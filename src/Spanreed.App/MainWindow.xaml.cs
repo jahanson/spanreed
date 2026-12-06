@@ -294,11 +294,18 @@ public sealed partial class MainWindow : Window
         {
             _refreshingItems = false;
         }
+        // The details follow the list: an item the search filtered out is no longer shown.
+        if (_selectedItemId is long kept && !ItemResults.Any(r => r.Id == kept))
+        {
+            _selectedItemId = null;
+            ShowItemDetail(null);
+        }
 
         var culture = System.Globalization.CultureInfo.CurrentCulture;
-        ItemsCount.Text = result.Total == 0 ? ""
-            : result.Total > result.Hits.Count ? $"{result.Hits.Count.ToString(culture)} of {result.Total.ToString("N0", culture)}"
+        var count = result.Total > result.Hits.Count ? $"{result.Hits.Count.ToString(culture)} of {result.Total.ToString("N0", culture)}"
             : result.Total == 1 ? "1 item" : $"{result.Total.ToString("N0", culture)} items";
+        // Without a query the list is in the order items were last seen, newest first.
+        ItemsCount.Text = query.Length == 0 && result.Total > 1 ? $"{count}, recent first" : count;
         ItemsEmpty.Text = query.Length > 0 ? $"No item matches \u201c{query}\u201d."
             : heldOnly ? "None of your characters has an item recorded yet."
             : "No items yet. Update the addon, then /reload or log out in game. Bags, gear and the bank show up after the next save.";
@@ -318,12 +325,20 @@ public sealed partial class MainWindow : Window
         int version = ++_detailVersion;
         var view = await Task.Run(() => _engine.GetItemAsync(id));
         if (version != _detailVersion) return;
-        ItemDetailHost.Content = view is null ? null : new ItemDetailModel(view);
-        ItemDetailEmpty.Visibility = view is null ? Visibility.Visible : Visibility.Collapsed;
+        ShowItemDetail(view);
         if (scrollToTop) ItemDetailScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
 
-    private static string Relative(TimeSpan age) => age.TotalSeconds < 45 ? "Just now"
+    // The template draws its empty scaffolding even without content, so the host collapses instead.
+    private void ShowItemDetail(ItemView? view)
+    {
+        if (view is null) _detailVersion++;
+        ItemDetailHost.Content = view is null ? null : new ItemDetailModel(view);
+        ItemDetailHost.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
+        ItemDetailEmpty.Visibility = view is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string Relative(TimeSpan age) => age.TotalMinutes < 1 ? "Just now"
         : age.TotalMinutes < 60 ? $"{(int)age.TotalMinutes} min ago"
         : $"{(int)age.TotalHours} h ago";
 
