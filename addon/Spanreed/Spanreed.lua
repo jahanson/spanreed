@@ -584,16 +584,68 @@ function handlers.ADDON_LOADED(name)
   openGeneration()
 end
 
+-- A reload ends the addon's session while the player stays logged in.
+local pendingReload
+local callingSync
+local leavingWorld
+local loggedIn
+
+local function expectReload(sync)
+  local request = { sync = sync }
+  pendingReload = request
+  -- Reload has no success result. If the old UI keeps running, discard this attempt.
+  C_Timer.After(0, function()
+    if pendingReload == request and not leavingWorld then pendingReload = nil end
+  end)
+end
+
+local function onReload()
+  if not callingSync then expectReload() end
+end
+
+if hooksecurefunc then
+  if C_UI and C_UI.Reload then
+    hooksecurefunc(C_UI, "Reload", onReload) -- Forever's global ReloadUI delegates here.
+  else
+    hooksecurefunc("ReloadUI", onReload)
+  end
+  if UIReload then hooksecurefunc("UIReload", onReload) end -- Called directly by the Settings panel.
+end
+
+local function pushLogin()
+  loggedIn = true
+  local _, class = UnitClass("player")
+  push("login", { level = UnitLevel("player"), class = class, money = lastMoney, zone = zoneName(), map = mapId() })
+end
+
 function handlers.PLAYER_LOGIN()
   me = character()
   lastMoney = GetMoney()
-  local _, class = UnitClass("player")
-  push("login", { level = UnitLevel("player"), class = class, money = lastMoney, zone = zoneName(), map = mapId() })
+  local reloaded = db.reloading
+  db.reloading = nil
+  if not reloaded then pushLogin() end
   if db.probed ~= probeKey() then probe() end
 end
 
+function handlers.PLAYER_ENTERING_WORLD(isInitialLogin)
+  leavingWorld = nil
+  pendingReload = nil
+  -- A fresh login is always recorded, even if a reload was written but never happened.
+  if isInitialLogin and not loggedIn then pushLogin() end
+end
+
+function handlers.PLAYER_LEAVING_WORLD()
+  leavingWorld = true
+end
+
 function handlers.PLAYER_LOGOUT()
-  push("logout", { money = GetMoney(), zone = zoneName() })
+  if pendingReload then
+    push("reload", { sync = pendingReload.sync, money = GetMoney(), zone = zoneName() })
+    db.reloading = true
+  else
+    push("logout", { money = GetMoney(), zone = zoneName() })
+    db.reloading = nil
+  end
   db.savedAt = time()
 end
 
@@ -675,7 +727,14 @@ SlashCmdList.SPANREED = function(msg)
   msg = (msg or ""):lower()
   if msg == "sync" then
     -- A reload makes the game write SpanreedDB now, so the client syncs without logging out.
-    ReloadUI()
+    expectReload(true)
+    callingSync = true
+    local ok, err = pcall(ReloadUI)
+    callingSync = nil
+    if not ok then
+      pendingReload = nil
+      error(err, 0)
+    end
   elseif msg == "probe" then
     if not db then return end
     local present, total, missing = probe()

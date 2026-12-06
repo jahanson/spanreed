@@ -72,6 +72,18 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         Journal.TryParse("""{"source":"s","event":{"seq":1,"t":1764900000,"k":"logout","c":"Veriwind-"}}""", out var journaled)
         && journaled.Character == "Veriwind");
 
+    // A UI reload is one event: "Synced" from /spanreed sync, "Reloaded the UI" otherwise.
+    var reloads = EventReader.Read(
+        """
+        SpanreedDB = { ["id"] = "r", ["events"] = {
+          { ["seq"] = 1, ["t"] = 1764900000, ["k"] = "reload", ["c"] = "Veriwind", ["sync"] = true, ["zone"] = "Stranglethorn Vale", ["money"] = 88771 },
+          { ["seq"] = 2, ["t"] = 1764900060, ["k"] = "reload", ["c"] = "Veriwind", ["zone"] = "Stranglethorn Vale", ["money"] = 88771 },
+        } }
+        """u8, "ACCOUNT", "_forever_", "1.60.1.71309")!;
+    Check("feed: /spanreed sync reads as Synced with zone and gold",
+        EventFormatter.Describe(reloads.Events[0]) is { Title: "Synced", Detail: "Stranglethorn Vale · 8g 87s 71c" });
+    Check("feed: a plain reload reads as Reloaded the UI", EventFormatter.Describe(reloads.Events[1]).Title == "Reloaded the UI");
+
     // --- World catalog generations ---
     Check("catalog: the first session is generation 1", file.Catalog.Count == 1 && file.Catalog[0].Number == 1);
     var catalog = new WorldCatalog();

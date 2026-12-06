@@ -20,7 +20,7 @@ WoW Forever ──(/reload, logout)──▶ WTF\Account\NAME\SavedVariables\Spa
 
 | Path | What it is |
 | --- | --- |
-| `addon/Spanreed` | The addon. Records login, logout, gold changes, zone, level, quests, own loot and deaths into `SpanreedDB`, and keeps a world catalog of NPCs, vendors, trainers and loot by source, one generation per session. `/spanreed sync` reloads the UI so the client gets the events now. |
+| `addon/Spanreed` | The addon. Records login, logout, UI reloads (`/spanreed sync` as a sync), gold changes, zone, level, quests, own loot and deaths into `SpanreedDB`, and keeps a world catalog of NPCs, vendors, trainers and loot by source, one generation per session. `/spanreed sync` reloads the UI so the client gets the events now. |
 | `src/Spanreed.Core` | No UI, AOT-compatible. Finds installs through Battle.net's `product.db` (WowUp's method) with the registry as fallback, parses SavedVariables from UTF-8 spans, journals EDDN-style envelopes, writes `Spanreed_Link`. |
 | `src/Spanreed.App` | WinUI 3 (Windows App SDK 2.7.0), unpackaged, self-contained. Status, live feed, one-click addon install, and updates for itself and the addon from GitHub releases. |
 | `tests/Spanreed.Tests` | Plain harness: `dotnet run --project tests/Spanreed.Tests`. |

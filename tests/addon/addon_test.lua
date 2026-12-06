@@ -94,12 +94,37 @@ function GetLootSourceInfo(slot)
 end
 C_QuestLog = { GetTitleForQuestID = function(id) return id == 783 and "A Threat Within" or nil end }
 function Ambiguate(name) return (name:gsub("%-.*$", "")) end
-function ReloadUI() end
+local reloads = 0
+local reloadFailure
+local function nativeReload()
+  if reloadFailure == "error" then error("reload blocked") end
+  if reloadFailure ~= "silent" then reloads = reloads + 1 end
+end
+function hooksecurefunc(target, name, hook)
+  if type(target) == "string" then target, name, hook = _G, target, name end
+  local original = assert(target[name])
+  target[name] = function(...) original(...); hook(...) end
+end
+local pendingTimers
+C_Timer = { After = function(delay, callback)
+  assert(delay == 0, "the fixture only runs next-frame timers")
+  pendingTimers[#pendingTimers + 1] = callback
+end }
+local function nextFrame()
+  local callbacks = pendingTimers
+  pendingTimers = {}
+  for _, callback in ipairs(callbacks) do callback() end
+end
 function print() end
 SlashCmdList = {}
 
 local function load()
   frames = {}
+  pendingTimers = {}
+  C_UI = { Reload = nativeReload }
+  UIReload = nativeReload -- The Settings panel calls this separate global entry point.
+  -- Forever's global wrapper calls the current C_UI.Reload. A new UI session discards all hooks.
+  function ReloadUI() C_UI.Reload() end
   local chunk = assert(loadfile(root .. "/addon/Spanreed/Spanreed.lua"))
   chunk("Spanreed", {})
   return frames[1]
@@ -467,6 +492,76 @@ fire(f, "PLAYER_LOGIN")
 check("character: an empty normalized realm falls back to the realm name", lastEvent("login").c == "Veriwind-ArgentDawn")
 GetNormalizedRealmName = function() return "Horizon" end
 GetRealmName = function() return "Horizon" end
+
+-- A UI reload is one "reload" event, never a logout followed by a login. /spanreed sync marks it as a sync.
+local function session(isInitialLogin)
+  f = load()
+  fire(f, "ADDON_LOADED", "Spanreed")
+  fire(f, "PLAYER_LOGIN")
+  fire(f, "PLAYER_ENTERING_WORLD", isInitialLogin, not isInitialLogin)
+end
+local function last() return SpanreedDB.events[#SpanreedDB.events] end
+session(true)
+local login = lastEvent("login")
+SlashCmdList.SPANREED("sync")
+check("sync: /spanreed sync reloads the UI", reloads == 1)
+fire(f, "PLAYER_LOGOUT")
+check("sync: the reload is recorded as a sync, not a logout", last().k == "reload" and last().sync == true
+  and last().zone == "Elwynn Forest" and last().money == money)
+session(false)
+check("sync: the session after the reload records no login", lastEvent("login") == login and last().k == "reload")
+ReloadUI() -- /reload, or another addon reloading the UI
+fire(f, "PLAYER_LOGOUT")
+check("reload: a plain reload is a reload without the sync mark", last().k == "reload" and last().sync == nil)
+session(false)
+C_UI.Reload() -- An addon can call the native API directly.
+fire(f, "PLAYER_LEAVING_WORLD")
+nextFrame()
+fire(f, "PLAYER_LOGOUT")
+check("reload: the native API records a plain reload across a final UI frame", last().k == "reload" and last().sync == nil)
+session(false)
+check("reload: the native API does not add another login", lastEvent("login") == login)
+UIReload()
+fire(f, "PLAYER_LOGOUT")
+check("reload: applying UI settings records a plain reload", last().k == "reload" and last().sync == nil)
+session(false)
+fire(f, "PLAYER_LOGOUT")
+check("logout: quitting after reloads is still a logout", last().k == "logout")
+session(true)
+check("login: the next game session records its login", last().k == "login" and lastEvent("login") ~= login)
+-- A reload that was written but never happened must not hide the next real login.
+login = lastEvent("login")
+ReloadUI()
+fire(f, "PLAYER_LOGOUT")
+session(true)
+check("login: a fresh login is recorded even after an unfinished reload", lastEvent("login") ~= login and last().k == "login")
+
+-- A protected reload can fail before PLAYER_LOGOUT. The current session keeps running.
+reloadFailure = "error"
+local ok, reloadError = pcall(SlashCmdList.SPANREED, "sync")
+reloadFailure = nil
+check("sync: the original reload error reaches the caller", not ok and tostring(reloadError):find("reload blocked", 1, true))
+fire(f, "PLAYER_LEAVING_WORLD")
+fire(f, "PLAYER_LOGOUT")
+check("logout: a reload error does not change an immediate logout", last().k == "logout" and last().sync == nil)
+session(true)
+
+local function silentlyBlockedSync()
+  reloadFailure = "silent"
+  SlashCmdList.SPANREED("sync")
+  reloadFailure = nil
+  nextFrame()
+  money = money + 1
+  fire(f, "PLAYER_MONEY")
+end
+silentlyBlockedSync()
+ReloadUI()
+fire(f, "PLAYER_LOGOUT")
+check("reload: a plain reload after a rejected sync has no sync mark", last().k == "reload" and last().sync == nil)
+session(false)
+silentlyBlockedSync()
+fire(f, "PLAYER_LOGOUT")
+check("logout: a silently blocked sync does not change a later logout", last().k == "logout" and last().sync == nil)
 
 -- Upgrade an existing flat v1 catalog before collecting any new observations.
 SpanreedDB = { id = "previous", catalog = { v = 1, gen = 1, vendor = { [1250] = { items = { [6270] = { limit = 1 } } } } } }
