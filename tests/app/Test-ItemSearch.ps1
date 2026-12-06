@@ -74,6 +74,10 @@ try {
     [IO.File]::WriteAllText((Join-Path $demoHome 'settings.json'), $settings)
     [DateTimeOffset] $firstScan = [DateTime]::Today.AddHours(12)
     Write-DemoSave $firstScan.ToUnixTimeSeconds() ''
+    # Hold items.json open with no sharing, so loading the item database fails until it is released.
+    $itemsPath = Join-Path $demoHome 'items.json'
+    [IO.File]::WriteAllText($itemsPath, '{}')
+    $itemsLock = [IO.File]::Open($itemsPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
     $process = Start-Process -FilePath $app.FullName -ArgumentList '--no-handoff' -PassThru
     $window = Wait-ForValue 'the app window' {
         $process.Refresh()
@@ -89,6 +93,20 @@ try {
     $tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     $null = $shell.AppActivate($process.Id)
     $search = Wait-ForValue 'Items search' { Find-Element $id 'ItemSearchBox' }
+
+    # A debounced search that can't load the item database reports it and keeps the app running.
+    $search.SetFocus()
+    $shell.SendKeys('Jade')
+    $null = Wait-ForValue 'the item database notice' { Find-Element $name "Couldn't open the item database" }
+    Start-Sleep -Milliseconds 500
+    $process.Refresh()
+    if ($process.HasExited) { throw "Spanreed exited with code $($process.ExitCode) after a failed item search" }
+    # Once the file is free, the next game save loads the database and the search runs again.
+    $itemsLock.Dispose()
+    $itemsLock = $null
+    $search.SetFocus()
+    $shell.SendKeys('{ESC}')
+    Write-DemoSave $firstScan.ToUnixTimeSeconds() ''
     $null = Wait-ForValue 'both demo items' { Find-Element $name '2 items, recent first' }
     Test-SearchNavigation 'Jade' 'ENTER'
     Test-SearchNavigation 'Amber' 'DOWN'
@@ -103,9 +121,10 @@ try {
     Write-DemoSave $nextScan.ToUnixTimeSeconds() $catalog
     $scanLabel = "Bags $([char]0xB7) scanned " + $nextScan.ToString('HH:mm')
     $null = Wait-ForValue 'the newer bag scan time in the visible details' { Find-Element $name $scanLabel }
-    Write-Output 'Passed immediate Enter and Down, catalog-only refresh, and unchanged inventory refresh.'
+    Write-Output 'Passed a locked item database, immediate Enter and Down, catalog-only refresh, and unchanged inventory refresh.'
 }
 finally {
+    if ($itemsLock) { $itemsLock.Dispose() }
     if ($process -and -not $process.HasExited) {
         $null = $process.CloseMainWindow()
         if (-not $process.WaitForExit(5000)) {

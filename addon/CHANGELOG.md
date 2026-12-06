@@ -24,8 +24,9 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 - The Lua 5.1 addon test covers bags, gear and bag slots, uncached items filled in later, the bank and
   warband bank only while the bank is open, rescans replacing old snapshots, and a warband bank the
-  character cannot view. The bag, bank and item functions and events were checked against Forever's UI
-  source (1.60.1.71309). Not yet run in the real game.
+  character cannot view. It also covers loot credited by the sender's GUID before the surname is known,
+  and none by a given name alone. The bag, bank and item functions and events were checked against
+  Forever's UI source (1.60.1.71309). Not yet run in the real game.
 
 ## [0.2.2] - 2026-12-05
 

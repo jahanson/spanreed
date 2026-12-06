@@ -859,12 +859,17 @@ function handlers.QUEST_TURNED_IN(questId, xp, money)
 end
 
 function handlers.CHAT_MSG_LOOT(text, playerName, ...)
-  if not me or not resolveCharacter() or not plain(text) then return end
+  if not me or not plain(text) then return end
+  local resolved = resolveCharacter()
   local sender = plain(select(10, ...)) -- CHAT_MSG_LOOT argument 12
   local player = sender and UnitGUID and plain(UnitGUID("player"))
   if sender and sender ~= "" and player then
+    -- The GUID identifies this character even before the surname is known. The event then keeps the
+    -- given name, like every other event, rather than losing loot that can't be read again later.
     if sender ~= player then return end
   else
+    -- A given name alone could belong to an alt or a group member, so the name check needs the surname.
+    if not resolved then return end
     local name = plain(playerName)
     -- Regional names already identify the player even if chat appends its synthetic realm.
     if name and RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() then name = name:match("^[^-]+") end

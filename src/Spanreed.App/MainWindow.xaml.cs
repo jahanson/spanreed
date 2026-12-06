@@ -298,7 +298,18 @@ public sealed partial class MainWindow : Window
         int version = ++_searchVersion;
         var query = ItemSearchBox.Text.Trim();
         bool heldOnly = HeldOnlyBox.IsChecked == true;
-        var result = await Task.Run(() => _engine.SearchItemsAsync(query, heldOnly));
+        ItemSearchResult result;
+        try
+        {
+            result = await Task.Run(() => _engine.SearchItemsAsync(query, heldOnly));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The first search can load items.json or replay the journal. The debounce timer awaits this
+            // method from an async void handler, so an escaping storage error would end the app.
+            if (version == _searchVersion) ShowItemsUnavailable(e);
+            return;
+        }
         if (version != _searchVersion) return;
 
         _refreshingItems = true;
@@ -350,11 +361,23 @@ public sealed partial class MainWindow : Window
     private async Task ShowItemAsync(long id, bool scrollToTop)
     {
         int version = ++_detailVersion;
-        var view = await Task.Run(() => _engine.GetItemAsync(id));
+        ItemView? view;
+        try
+        {
+            view = await Task.Run(() => _engine.GetItemAsync(id));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (version == _detailVersion) ShowItemsUnavailable(e);
+            return;
+        }
         if (version != _detailVersion) return;
         ShowItemDetail(view);
         if (scrollToTop) ItemDetailScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
+
+    private void ShowItemsUnavailable(Exception e) => ShowNotice(InfoBarSeverity.Error, "Couldn't open the item database",
+        $"{e.Message} Spanreed tries again at the next search or game save.");
 
     // The template draws its empty scaffolding even without content, so the host collapses instead.
     private void ShowItemDetail(ItemView? view)

@@ -638,6 +638,13 @@ do
   fire(f, "PLAYER_LOGIN")
   check("character: an unavailable regional surname does not recreate ambiguous inventory",
     SpanreedDB.inventory.Veriwind == nil and SpanreedDB.inventory["Veriwind-Realm5PvE"] == nil)
+  local beforeSurname = lastEvent("loot")
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind", "", "", "", "", 0, 0, "", 0, 11, UnitGUID("player"))
+  local guidLoot = lastEvent("loot")
+  check("loot: a matching sender GUID records loot before the surname is known",
+    guidLoot ~= beforeSurname and guidLoot.c == "Veriwind" and guidLoot.item == 2589 and guidLoot.count == 2)
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind")
+  check("loot: a given name alone records nothing before the surname is known", lastEvent("loot") == guidLoot)
   GetUnitName = function() return "Veriwind Sunwind" end
   fire(f, "BAG_UPDATE_DELAYED")
   local sun = SpanreedDB.inventory["Veriwind Sunwind"]

@@ -9,14 +9,16 @@ namespace Spanreed.App;
 
 internal static class ItemBrushes
 {
-    // The game's item quality colors, so names look the way they do in bags and tooltips.
+    // The game's item quality colors, so names look the way they do in bags and tooltips. The game's rare
+    // (#0070DD) and epic (#A335EE) are below 4.5:1 on the card, so those two keep their hue and saturation
+    // and gain just enough lightness to pass on a hovered or selected row (#2A2A2E) as well.
     private static readonly Dictionary<long, Brush> Qualities = new()
     {
         [0] = Solid(0x9D, 0x9D, 0x9D),
         [1] = Solid(0xFF, 0xFF, 0xFF),
         [2] = Solid(0x1E, 0xFF, 0x00),
-        [3] = Solid(0x00, 0x70, 0xDD),
-        [4] = Solid(0xA3, 0x35, 0xEE),
+        [3] = Solid(0x23, 0x92, 0xFF),
+        [4] = Solid(0xBD, 0x6D, 0xF3),
         [5] = Solid(0xFF, 0x80, 0x00),
         [6] = Solid(0xE6, 0xCC, 0x80),
         [7] = Solid(0x00, 0xCC, 0xFF),
