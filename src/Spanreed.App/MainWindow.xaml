@@ -335,7 +335,7 @@
                                 </Grid.RowDefinitions>
                                 <StackPanel Padding="14,14,14,6" Spacing="6">
                                     <TextBox x:Name="ItemSearchBox" PlaceholderText="Search by name, type or item ID" CornerRadius="6"
-                                             TextChanged="ItemSearchBox_TextChanged" KeyDown="ItemSearchBox_KeyDown" />
+                                             TextChanged="ItemSearchBox_TextChanged" KeyDown="ItemSearchBox_KeyDown" LostFocus="ItemSearchBox_LostFocus" />
                                     <Grid>
                                         <CheckBox x:Name="HeldOnlyBox" Content="Only items I have" FontSize="12.5" MinWidth="0"
                                                   Checked="HeldOnlyBox_Changed" Unchecked="HeldOnlyBox_Changed" />

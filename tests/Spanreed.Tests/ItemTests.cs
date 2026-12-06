@@ -16,9 +16,11 @@ internal static class ItemTests
         MergesLoot(check);
         SharesTheWarbandBank(check);
         KeepsTheBestDetails(check);
+        DatesItemsGoneBeforeTheNextSave(check);
         Searches(check);
         ListsSources(check);
         await PersistsAndBackfillsAsync(check, fixture);
+        await ItemsPersistenceTests.RunAsync(check);
         check("text: an equip code the client doesn't name reads as words, and counts sign with a real minus",
             ItemText.EquipSlot("INVTYPE_PROFESSION_TOOL") == "Profession Tool" && ItemText.EquipSlot("INVTYPE_ROBE") == "Chest"
             && ItemText.Signed(-1200) == "\u22121,200" && ItemText.Signed(3) == "+3" && ItemText.Place("warband") == "Warband bank");
@@ -132,6 +134,28 @@ internal static class ItemTests
             stale == 0 && db.Items[6948].Details is { Full: true, Stack: 1, Name: "Hearthstone" });
     }
 
+    private static void DatesItemsGoneBeforeTheNextSave(Action<string, bool> check)
+    {
+        var db = new ItemDatabase();
+        var details = new ItemInfo(2589, "Linen Cloth", Full: true, Time: 200);
+        // Received in a trade and used before logout: only the cached details survive.
+        var scan = new InventoryScan([Place("Anna", "bags", 250, (6948, 1))], [details]);
+        db.Merge("one", "A#1", Flavor, scan, []);
+        var view = ItemSearch.View(db, 2589);
+        check("items: metadata dates an item gone before the first saved snapshot",
+            view is { FirstSeen: 200, Hit.LastSeen: 200, Hit.Held: 0, Looted: 0, History.Count: 0 });
+
+        var older = new InventoryScan([], [details with { Time = 100 }]);
+        db.Merge("two", "A#2", Flavor, older, []);
+        var later = new InventoryScan([], [new ItemInfo(2589, "Linen Cloth", Time: 300)]);
+        var advanced = db.Merge("two", "A#2", Flavor, later, []);
+        var replay = db.Merge("two", "A#2", Flavor, later, []);
+        check("items: out-of-order observations update recency even when the richer details are kept",
+            advanced.Modified && !replay.Modified
+            && ItemSearch.View(db, 2589) is { FirstSeen: 100, Hit.LastSeen: 300, Details: { Full: true, Time: 200 } }
+            && ItemSearch.Search(db, "", limit: 1).Hits.Single().Id == 2589);
+    }
+
     private static void Searches(Action<string, bool> check)
     {
         var db = new ItemDatabase();
@@ -191,6 +215,35 @@ internal static class ItemTests
             ItemSearch.View(db, 1, catalog) is null && ItemSearch.LootSourceName(catalog, "object:1617") == "Object 1617");
     }
 
+    private static void ReadsPreviewDatabase(Action<string, bool> check, string tempRoot)
+    {
+        var legacy = new SpanreedPaths(Path.Combine(tempRoot, "legacy"));
+        Directory.CreateDirectory(legacy.Root);
+        File.WriteAllText(legacy.ItemsFile,
+            """{"items":{"2589":{"id":2589,"details":{"id":2589,"name":"Linen Cloth","time":100},"firstSeen":200,"lastSeen":250}}}""");
+        check("items: opening an older database recovers known observation dates before the addon saves again",
+            legacy.LoadItems()?.Items[2589] is { FirstSeen: 100, LastSeen: 250 });
+
+        // The preview keyed both Anna Vale and Anna Reed by "Anna". Its history cannot be assigned to either.
+        var oldScan = Scan(Place("Anna", "bags", 100, (2589, 20)));
+        var oldDb = new ItemDatabase();
+        oldDb.Merge("s", "A", Flavor, oldScan, Events("s", Loot(1, 100, 2589, 5, "Linen Cloth")));
+        var corrected = EventReader.Read("""
+            SpanreedDB = { id = "s", retiredInventory = { Anna = true }, inventory = {
+              ["Anna Vale"] = { bags = { t = 200, items = { [2589] = 3 } } },
+              ["Anna Reed"] = { bags = { t = 300, items = { [2589] = 4 } } }
+            } }
+            """u8, "A", Flavor, "")!;
+        oldDb.Merge("s", "A", Flavor, corrected.Inventory, []);
+        legacy.SaveItems(oldDb);
+        var restored = legacy.LoadItems()!;
+        restored.Merge("s", "A", Flavor, oldScan, []);
+        var correctedView = ItemSearch.View(restored, 2589)!;
+        check("items: a pre-surname save replayed after restart cannot double-count or reassign the old holder",
+            correctedView.Hit.Held == 7 && correctedView.Locations.Select(p => p.Holder).SequenceEqual(["Anna Reed", "Anna Vale"])
+            && correctedView.Looted == 5 && correctedView.History is [{ Holder: "Anna", Place: ItemChange.Loot }]);
+    }
+
     private static async Task PersistsAndBackfillsAsync(Action<string, bool> check, string fixture)
     {
         var temp = Directory.CreateTempSubdirectory("spanreed-items-");
@@ -202,6 +255,7 @@ internal static class ItemTests
             var svFile = Path.Combine(svDir, "Spanreed.lua");
             File.Copy(fixture, svFile);
             var paths = new SpanreedPaths(Path.Combine(temp.FullName, "home"));
+            ReadsPreviewDatabase(check, temp.FullName);
             using (var engine = new SyncEngine(paths))
             {
                 var ingested = await engine.IngestFileAsync(install, svFile);

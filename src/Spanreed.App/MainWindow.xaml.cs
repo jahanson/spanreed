@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
     // Items view: newer searches and detail loads win over slower older ones.
     private bool _showingItems;
     private bool _refreshingItems;
+    private bool _focusItemResult;
     private int _searchVersion;
     private int _detailVersion;
     private long? _selectedItemId;
@@ -169,7 +170,7 @@ public sealed partial class MainWindow : Window
                 parts.Add($"Updated {result.ItemChanges} item{(result.ItemChanges == 1 ? "" : "s")}.");
             StatusDetail.Text = string.Join(" ", parts);
         }
-        if (result.ItemChanges > 0 && _showingItems) _ = RefreshItemsAsync(refreshDetail: true);
+        if (result.ItemViewChanged && _showingItems) RefreshItemsAndDetail();
         UpdateStats();
     }
 
@@ -236,7 +237,13 @@ public sealed partial class MainWindow : Window
         ItemsView.Visibility = _showingItems ? Visibility.Visible : Visibility.Collapsed;
         FeedList.Visibility = _showingItems ? Visibility.Collapsed : Visibility.Visible;
         UpdateStats();
-        if (_showingItems) _ = RefreshItemsAsync(refreshDetail: true);
+        _focusItemResult = false;
+        if (_showingItems) RefreshItemsAndDetail();
+        else
+        {
+            _searchTimer.Stop();
+            _searchVersion++;
+        }
     }
 
     private void FindItems_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -249,20 +256,22 @@ public sealed partial class MainWindow : Window
 
     private void ItemSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        // Invalidate the old request now, even if it finishes before the debounce timer fires.
+        _searchVersion++;
+        _focusItemResult = false;
         _searchTimer.Stop();
         _searchTimer.Start();
     }
 
+    private void ItemSearchBox_LostFocus(object sender, RoutedEventArgs e) => _focusItemResult = false;
+
     private void ItemSearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key is VirtualKey.Down or VirtualKey.Enter && ItemResults.Count > 0)
+        if (e.Key is VirtualKey.Down or VirtualKey.Enter)
         {
-            // Enter or Down moves into the results, on the selected item or else the first.
-            if (ItemList.SelectedIndex < 0) ItemList.SelectedIndex = 0;
-            ItemList.ScrollIntoView(ItemList.SelectedItem);
-            ItemList.UpdateLayout();
-            (ItemList.ContainerFromIndex(ItemList.SelectedIndex) as ListViewItem)?.Focus(FocusState.Keyboard);
             e.Handled = true;
+            _focusItemResult = true;
+            _ = RefreshItemsAsync();
         }
         else if (e.Key == VirtualKey.Escape && ItemSearchBox.Text.Length > 0)
         {
@@ -271,9 +280,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void HeldOnlyBox_Changed(object sender, RoutedEventArgs e) => _ = RefreshItemsAsync();
+    private void HeldOnlyBox_Changed(object sender, RoutedEventArgs e)
+    {
+        _focusItemResult = false;
+        _ = RefreshItemsAsync();
+    }
 
-    private async Task RefreshItemsAsync(bool refreshDetail = false)
+    private void RefreshItemsAndDetail()
+    {
+        _ = RefreshItemsAsync();
+        if (_selectedItemId is long shown) _ = ShowItemAsync(shown, scrollToTop: false);
+    }
+
+    private async Task RefreshItemsAsync()
     {
         _searchTimer.Stop();
         int version = ++_searchVersion;
@@ -310,7 +329,15 @@ public sealed partial class MainWindow : Window
             : heldOnly ? "None of your characters has an item recorded yet."
             : "No items yet. Update the addon, then /reload or log out in game. Bags, gear and the bank show up after the next save.";
         ItemsEmpty.Visibility = ItemResults.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (refreshDetail && _selectedItemId is long shown) await ShowItemAsync(shown, scrollToTop: false);
+        if (_focusItemResult)
+        {
+            _focusItemResult = false;
+            if (ItemResults.Count == 0) return;
+            if (ItemList.SelectedIndex < 0) ItemList.SelectedIndex = 0;
+            ItemList.ScrollIntoView(ItemList.SelectedItem);
+            ItemList.UpdateLayout();
+            (ItemList.ContainerFromIndex(ItemList.SelectedIndex) as ListViewItem)?.Focus(FocusState.Keyboard);
+        }
     }
 
     private void ItemList_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -8,24 +8,35 @@ local SCHEMA = 1
 local MAX_EVENTS = 5000
 
 local db
-local me
+local me, myName
 local lastMoney
 
 local function newId()
   return string.format("%08x%08x", time(), math.random(0, 0x7fffffff))
 end
 
--- "Name-Realm" where the game has realms. WoW Forever has none: its realm functions return an empty
--- string, so the character is the name alone (never "Name-").
+-- Realmed clients use Name-Realm. Forever has no realm, and only the pair of given name and surname is unique.
 local function realmName(value)
   if type(value) ~= "string" or (_G.issecretvalue and _G.issecretvalue(value)) then return nil end
   local name = value:gsub("[%s%-]", "")
   return name ~= "" and name or nil
 end
 local function character()
+  local getName = UnitNameUnmodified or UnitName
+  local name, surname = getName("player")
+  if RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() then
+    if type(surname) == "string" and not (_G.issecretvalue and issecretvalue(surname)) and surname ~= "" then
+      local full = name .. " " .. surname
+      return full, full, name
+    end
+    local full = GetUnitName and GetUnitName("player", false)
+    if type(full) == "string" and not (_G.issecretvalue and issecretvalue(full)) and full:find(" ", 1, true) then
+      return full, full, name
+    end
+    return name -- retain the event's given name until its owner can be identified for holdings
+  end
   local realm = realmName(GetNormalizedRealmName and GetNormalizedRealmName()) or realmName(GetRealmName())
-  local name = UnitName("player")
-  return realm and (name .. "-" .. realm) or name
+  return realm and (name .. "-" .. realm) or name, name
 end
 
 local function push(kind, data)
@@ -577,12 +588,12 @@ end
 local BAGS = { -1, 0, 1, 2, 3, 4, 5 } -- keyring, backpack, four bags, reagent bag; absent ones have 0 slots
 local bankOpen
 local itemRequests = {}
+local itemsRead = {} -- refresh full details once per session, including after hotfixes or a language change
 
 local function noteItem(id, slot)
-  if not db or type(id) ~= "number" then return end
+  if not db or type(id) ~= "number" or itemsRead[id] then return end
   db.items = db.items or {}
   local known = db.items[id]
-  if known and known.full then return end
   local getInfo = api("C_Item.GetItemInfo")
   local name, quality, level, minLevel, kind, subKind, stack, equip, icon, price, classId, subclassId, bind
   if getInfo then
@@ -603,6 +614,7 @@ local function noteItem(id, slot)
     return
   end
   equip = plain(equip)
+  itemsRead[id] = true
   db.items[id] = {
     name = name, quality = plain(quality), level = plain(level), minLevel = plain(minLevel), type = plain(kind),
     subtype = plain(subKind), stack = plain(stack), equip = equip ~= "" and equip or nil, icon = plain(icon),
@@ -616,19 +628,23 @@ local function addCount(counts, id, count)
   counts[id] = (counts[id] or 0) + (type(count) == "number" and count > 0 and count or 1)
 end
 
+local function countSlots(counts, bag, slots, slotInfo)
+  for slot = 1, slots do
+    local info = slotInfo(bag, slot)
+    if type(info) == "table" then
+      local id = plain(info.itemID)
+      addCount(counts, id, plain(info.stackCount))
+      noteItem(id, info)
+    end
+  end
+end
+
 local function containerCounts(bags)
   local counts = {}
   local numSlots, slotInfo = api("C_Container.GetContainerNumSlots"), api("C_Container.GetContainerItemInfo")
   if not numSlots or not slotInfo then return counts end
   for _, bag in ipairs(bags) do
-    for slot = 1, plain(numSlots(bag)) or 0 do
-      local info = slotInfo(bag, slot)
-      if type(info) == "table" then
-        local id = plain(info.itemID)
-        addCount(counts, id, plain(info.stackCount))
-        noteItem(id, info)
-      end
-    end
+    countSlots(counts, bag, plain(numSlots(bag)) or 0, slotInfo)
   end
   return counts
 end
@@ -662,32 +678,77 @@ local function holdings()
   return mine
 end
 
+local function resolveCharacter()
+  if myName then return true end
+  local legacyName
+  me, myName, legacyName = character()
+  -- Preview builds stored holdings under the given name, sometimes with a synthetic realm suffix.
+  -- Either alt could have contributed, so retire these exact keys and rescan under each full name.
+  if legacyName and db.inventory then
+    local prefix = legacyName .. "-"
+    for key in pairs(db.inventory) do
+      if key == legacyName or (type(key) == "string" and key:sub(1, #prefix) == prefix) then
+        db.retiredInventory = db.retiredInventory or {}
+        db.retiredInventory[key] = true
+        db.inventory[key] = nil
+      end
+    end
+  end
+  return myName ~= nil
+end
+
 local function scanBags()
-  if not db or not me then return end
+  if not db or not me or not resolveCharacter() then return end
   local mine = holdings()
   mine.bags = { t = time(), items = containerCounts(BAGS) }
   mine.equipped = { t = time(), items = equippedCounts() }
 end
 
-local function bankTabs(bankType)
+local function bankCounts(bankType, socketBag)
   local canView, tabs = api("C_Bank.CanViewBank"), api("C_Bank.FetchPurchasedBankTabData")
   if bankType == nil or not canView or not tabs or not canView(bankType) then return nil end
-  local ids = {}
-  for _, tab in ipairs(tabs(bankType) or {}) do
+  local purchased = tabs(bankType)
+  local numPurchased = api("C_Bank.FetchNumPurchasedBankTabs")
+  if type(purchased) ~= "table" or #purchased == 0 or (numPurchased and #purchased ~= numPurchased(bankType)) then return nil end
+  local numSlots, slotInfo = api("C_Container.GetContainerNumSlots"), api("C_Container.GetContainerItemInfo")
+  if not numSlots or not slotInfo then return nil end
+  local useBags = api("C_Bank.ShouldUsePlayerBagsInBank")
+  local hasSockets = useBags and useBags()
+  local counts = {}
+  for slot, tab in ipairs(purchased) do
     local id = plain(tab.ID)
-    if type(id) == "number" then ids[#ids + 1] = id end
+    if type(id) ~= "number" then return nil end
+    local slots = plain(numSlots(id))
+    if type(slots) ~= "number" then return nil end
+    -- Tab 1 is the bank itself. On Forever, a purchased socket beyond it can legitimately have no bag.
+    if hasSockets and slot > 1 then
+      if not socketBag or not ItemLocation or not C_Item or not C_Item.DoesItemExist or not C_Item.GetItemID then return nil end
+      local location = ItemLocation:CreateFromBagAndSlot(socketBag, slot)
+      if C_Item.DoesItemExist(location) then
+        local bagId = plain(C_Item.GetItemID(location))
+        if not bagId or slots == 0 then return nil end -- the equipped bag or its contents haven't loaded
+        addCount(counts, bagId, 1)
+        noteItem(bagId)
+      elseif slots > 0 then
+        return nil -- the contents arrived before the socketed bag
+      end
+    elseif slots == 0 then
+      return nil -- ordinary purchased tabs always have slots once loaded
+    end
+    countSlots(counts, id, slots, slotInfo)
   end
-  return ids
+  return counts
 end
 
 local function scanBank()
-  if not db or not me or not bankOpen then return end
+  if not db or not me or not bankOpen or not resolveCharacter() then return end
   local types = _G.Enum and Enum.BankType
   if not types then return end
-  local character = bankTabs(types.Character)
-  if character then holdings().bank = { t = time(), items = containerCounts(character) } end
-  local warband = bankTabs(types.Account)
-  if warband then db.warband = { t = time(), by = me, items = containerCounts(warband) } end
+  local bags = Enum.BagIndex or {}
+  local character = bankCounts(types.Character, bags.Characterbanktab)
+  if character then holdings().bank = { t = time(), items = character } end
+  local warband = bankCounts(types.Account, bags.Accountbanktab)
+  if warband then db.warband = { t = time(), by = me, items = warband } end
 end
 
 local frame = CreateFrame("Frame")
@@ -740,7 +801,7 @@ local function pushLogin()
 end
 
 function handlers.PLAYER_LOGIN()
-  me = character()
+  resolveCharacter()
   lastMoney = GetMoney()
   local reloaded = db.reloading
   db.reloading = nil
@@ -797,9 +858,18 @@ function handlers.QUEST_TURNED_IN(questId, xp, money)
   push("quest_done", { quest = questId, title = questTitle(questId), xp = xp, reward = money })
 end
 
-function handlers.CHAT_MSG_LOOT(text, playerName)
-  if not text or not playerName then return end
-  if Ambiguate(playerName, "short") ~= UnitName("player") then return end
+function handlers.CHAT_MSG_LOOT(text, playerName, ...)
+  if not me or not resolveCharacter() or not plain(text) then return end
+  local sender = plain(select(10, ...)) -- CHAT_MSG_LOOT argument 12
+  local player = sender and UnitGUID and plain(UnitGUID("player"))
+  if sender and sender ~= "" and player then
+    if sender ~= player then return end
+  else
+    local name = plain(playerName)
+    -- Regional names already identify the player even if chat appends its synthetic realm.
+    if name and RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() then name = name:match("^[^-]+") end
+    if name ~= me and name ~= myName then return end
+  end
   local itemId = text:match("|Hitem:(%d+)")
   if not itemId then return end
   local name = text:match("|h%[(.-)%]|h")
@@ -829,8 +899,16 @@ function handlers.BANKFRAME_OPENED()
   bankOpen = true
   scanBank()
 end
-function handlers.BANKFRAME_CLOSED() bankOpen = nil end
+function handlers.BANKFRAME_CLOSED()
+  scanBank() -- last chance if the bank is still viewable; otherwise keep the latest complete scan
+  bankOpen = nil
+end
 function handlers.PLAYERBANKSLOTS_CHANGED() scanBank() end
+if api("C_Bank.FetchPurchasedBankTabData") then
+  handlers.BANK_TABS_CHANGED = scanBank
+  handlers.BAG_CONTAINER_UPDATE = scanBank
+  handlers.PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED = scanBank
+end
 function handlers.BAG_UPDATE_DELAYED()
   scanBags()
   scanBank() -- bank tabs are bags too; this only reads them while the bank is open

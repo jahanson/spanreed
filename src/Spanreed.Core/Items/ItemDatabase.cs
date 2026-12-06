@@ -17,6 +17,8 @@ public sealed class ItemDatabase
     public Dictionary<long, ItemRecord> Items { get; set; } = [];
     /// <summary>Keyed by <see cref="CharacterKey"/> or <see cref="WarbandKey"/>.</summary>
     public Dictionary<string, HolderRecord> Holders { get; set; } = [];
+    /// <summary>Older files may still report a first-name-only holder the addon has since retired.</summary>
+    public HashSet<string> RetiredHolders { get; set; } = [];
     /// <summary>
     /// The highest event sequence number read for loot, per addon install id. It is saved with the data, so
     /// a crash can never count a loot event twice or skip it.
@@ -49,12 +51,21 @@ public sealed class ItemDatabase
         _modified = false;
         var changed = new HashSet<long>();
         MergeDetails(scan.Items, changed);
+        foreach (var character in scan.RetiredCharacters)
+        {
+            var key = CharacterKey(flavor, character);
+            _modified |= RetiredHolders.Add(key);
+            if (Holders.Remove(key, out var retired))
+            {
+                foreach (var place in retired.Places.Values) changed.UnionWith(place.Items.Keys);
+            }
+        }
         foreach (var place in scan.Places)
         {
             var key = place.Place == InventoryScan.Warband ? WarbandKey(flavor, account) : CharacterKey(flavor, place.Character);
-            MergePlace(key, flavor, place, changed);
+            if (!RetiredHolders.Contains(key)) MergePlace(key, flavor, place, changed);
         }
-        MergeLoot(source, events, changed);
+        MergeLoot(events, changed, source);
         return new ItemMerge(changed.Count, _modified || changed.Count > 0);
     }
 
@@ -67,8 +78,7 @@ public sealed class ItemDatabase
     {
         _modified = false;
         var changed = new HashSet<long>();
-        foreach (var group in events.GroupBy(e => e.Source, StringComparer.Ordinal))
-            MergeLoot(group.Key, group, changed);
+        MergeLoot(events, changed);
         return new ItemMerge(changed.Count, _modified || changed.Count > 0);
     }
 
@@ -77,6 +87,7 @@ public sealed class ItemDatabase
         foreach (var info in items)
         {
             var record = Record(info.Id);
+            _modified |= record.Seen(info.Time);
             var known = record.Details;
             // Full details replace anything older; a bag slot's partial view only stands in until then.
             bool newer = known is null
@@ -127,16 +138,17 @@ public sealed class ItemDatabase
         _modified = true;
     }
 
-    private void MergeLoot(string source, IEnumerable<SpanreedEvent> events, HashSet<long> changed)
+    private void MergeLoot(IEnumerable<SpanreedEvent> events, HashSet<long> changed, string? fileSource = null)
     {
-        long merged = LootMerged.GetValueOrDefault(source);
-        long highest = merged;
-        // A crash between writing the journal and saving its watermark appends the same events again.
-        var seen = new HashSet<long>();
+        // Journal days may interleave installs and contain older sequences after newer ones. Keep only
+        // sequence numbers during replay so each parsed event and its JSON can be released immediately.
+        var sources = new Dictionary<string, LootSequences>(StringComparer.Ordinal);
         foreach (var e in events)
         {
-            if (e.Seq <= merged || !seen.Add(e.Seq)) continue;
-            highest = Math.Max(highest, e.Seq);
+            string source = fileSource ?? e.Source;
+            if (e.Seq <= LootMerged.GetValueOrDefault(source)) continue;
+            if (!sources.TryGetValue(source, out var sequences)) sources[source] = sequences = new();
+            if (!sequences.Add(e.Seq)) continue;
             if (e.Kind != "loot" || e.Number("item") is not long id || id <= 0) continue;
             long count = e.Number("count") is long n && n > 0 ? n : 1;
             long time = e.Time.ToUnixTimeSeconds();
@@ -148,10 +160,29 @@ public sealed class ItemDatabase
             record.Add(new ItemChange(time, CharacterKey(e.Flavor, e.Character), ItemChange.Loot, count, null));
             changed.Add(id);
         }
-        if (highest > merged)
+        foreach (var (source, sequences) in sources)
         {
-            LootMerged[source] = highest;
+            LootMerged[source] = sequences.Highest;
             _modified = true;
+        }
+    }
+
+    // Save one bit per sequence in a block of 64. Gaps (including those before the first journal entry)
+    // need no storage, and a duplicate in any file is recognized regardless of the replay order.
+    private sealed class LootSequences
+    {
+        private readonly Dictionary<long, ulong> _blocks = [];
+        public long Highest { get; private set; }
+
+        public bool Add(long sequence)
+        {
+            long block = sequence / 64;
+            ulong bit = 1UL << (int)(sequence % 64);
+            ulong seen = _blocks.GetValueOrDefault(block);
+            if ((seen & bit) != 0) return false;
+            _blocks[block] = seen | bit;
+            Highest = Math.Max(Highest, sequence);
+            return true;
         }
     }
 
@@ -180,11 +211,11 @@ public sealed class ItemDatabase
 /// <param name="Modified">Whether anything items.json keeps changed, even with no item changed.</param>
 public readonly record struct ItemMerge(int Items, bool Modified);
 
-public sealed class ItemRecord
+public sealed class ItemRecord : IJsonOnDeserialized
 {
     public long Id { get; set; }
     public ItemInfo? Details { get; set; }
-    /// <summary>The first and latest time the item was in a scan or a loot event, in Unix seconds.</summary>
+    /// <summary>The first and latest observation in item details, inventory or loot, in Unix seconds.</summary>
     public long FirstSeen { get; set; }
     public long LastSeen { get; set; }
     /// <summary>The total count looted, from the journal's loot events.</summary>
@@ -192,11 +223,15 @@ public sealed class ItemRecord
     /// <summary>Oldest first, at most <see cref="ItemDatabase.HistoryLimit"/> entries.</summary>
     public List<ItemChange> History { get; set; } = [];
 
-    internal void Seen(long time)
+    // Older items.json files did not include the metadata observation in their first/last seen dates.
+    void IJsonOnDeserialized.OnDeserialized() => Seen(Details?.Time ?? 0);
+
+    internal bool Seen(long time)
     {
-        if (time <= 0) return;
+        if (time <= 0 || (FirstSeen > 0 && FirstSeen <= time && time <= LastSeen)) return false;
         FirstSeen = FirstSeen == 0 ? time : Math.Min(FirstSeen, time);
         LastSeen = Math.Max(LastSeen, time);
+        return true;
     }
 
     internal void Add(ItemChange change)

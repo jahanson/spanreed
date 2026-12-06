@@ -37,6 +37,8 @@ public sealed record PlaceScan(string Character, string Place, long Time, IReadO
 public sealed record InventoryScan(IReadOnlyList<PlaceScan> Places, IReadOnlyList<ItemInfo> Items)
 {
     public static InventoryScan Empty { get; } = new([], []);
+    /// <summary>Ambiguous character keys the addon retired after observing a full Forever name.</summary>
+    public IReadOnlyList<string> RetiredCharacters { get; init; } = [];
 
     public const string Warband = "warband";
 
@@ -65,7 +67,12 @@ public sealed record InventoryScan(IReadOnlyList<PlaceScan> Places, IReadOnlyLis
                 NonEmpty(i["equip"].AsString), Long(i["icon"]), Long(i["price"]), Long(i["class"]),
                 Long(i["subclass"]), Long(i["bind"]), i["full"].AsBoolean, i["t"].AsInt64));
         }
-        return places.Count == 0 && items.Count == 0 ? Empty : new InventoryScan(places, items);
+        var retired = WorldCatalog.Entries(db["retiredInventory"].AsTable)
+            .Where(entry => entry.Value.AsBoolean)
+            .Select(entry => SpanreedEvent.CharacterName(entry.Key))
+            .Where(name => name.Length > 0).ToArray();
+        return places.Count == 0 && items.Count == 0 && retired.Length == 0
+            ? Empty : new InventoryScan(places, items) { RetiredCharacters = retired };
     }
 
     private static PlaceScan? ReadPlace(string character, string place, LuaValue value)

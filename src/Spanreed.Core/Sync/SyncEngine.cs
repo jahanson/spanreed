@@ -16,7 +16,11 @@ public sealed record IngestResult(
     long Ack,
     string? UploadError,
     int CatalogGenerations = 0,
-    int ItemChanges = 0);
+    int ItemChanges = 0)
+{
+    /// <summary>Refresh the item list and detail, including timestamps and catalog sources.</summary>
+    public bool ItemViewChanged { get; init; }
+}
 
 /// <summary>
 /// Watches every install's WTF\Account\*\SavedVariables\Spanreed.lua. WoW rewrites that file at
@@ -38,7 +42,9 @@ public sealed class SyncEngine : IDisposable
     private readonly List<FileSystemWatcher> _watchers = [];
     private SpanreedState _state;
     private readonly WorldCatalog _catalog;
-    private readonly ItemDatabase _items;
+    private ItemDatabase? _items;
+    private bool _itemsDirty;
+    private bool _itemViewChanged;
 
     public SyncEngine(SpanreedPaths paths, HttpClient? http = null)
     {
@@ -48,14 +54,18 @@ public sealed class SyncEngine : IDisposable
         _state = paths.LoadState();
         _catalog = paths.LoadCatalog();
         Settings = paths.LoadSettings();
-        if (paths.LoadItems() is { } items) _items = items;
-        else
-        {
-            // A new item database starts with the loot already in the journal.
-            _items = new ItemDatabase();
-            if (_items.MergeLoot(_journal.ReadAll()).Modified) paths.SaveItems(_items);
-        }
     }
+
+    // All callers hold the ingestion gate. An interrupted load can be retried from disk, and journal
+    // appends cannot race the first replay. The window can be created before any journal files are read.
+    private async Task<ItemDatabase> GetItemsUnderGateAsync(CancellationToken ct) =>
+        _items ??= await Task.Run(() =>
+        {
+            if (_paths.LoadItems() is { } existing) return existing;
+            var items = new ItemDatabase();
+            if (items.MergeLoot(_journal.ReadAll(ct)).Modified) _paths.SaveItems(items);
+            return items;
+        }, ct).ConfigureAwait(false);
 
     public SpanreedSettings Settings { get; }
     public Journal Journal => _journal;
@@ -67,7 +77,7 @@ public sealed class SyncEngine : IDisposable
     public async Task<ItemSearchResult> SearchItemsAsync(string? query, bool heldOnly = false, CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
-        try { return ItemSearch.Search(_items, query, heldOnly); }
+        try { return ItemSearch.Search(await GetItemsUnderGateAsync(ct).ConfigureAwait(false), query, heldOnly); }
         finally { _gate.Release(); }
     }
 
@@ -75,7 +85,7 @@ public sealed class SyncEngine : IDisposable
     public async Task<ItemView?> GetItemAsync(long id, CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
-        try { return ItemSearch.View(_items, id, _catalog); }
+        try { return ItemSearch.View(await GetItemsUnderGateAsync(ct).ConfigureAwait(false), id, _catalog); }
         finally { _gate.Release(); }
     }
 
@@ -111,6 +121,10 @@ public sealed class SyncEngine : IDisposable
             watcher.EnableRaisingEvents = true;
             _watchers.Add(watcher);
         }
+        // Watchers stay active if the first journal replay fails. A later game save can retry it.
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try { await GetItemsUnderGateAsync(ct).ConfigureAwait(false); }
+        finally { _gate.Release(); }
         await RescanAsync(ct).ConfigureAwait(false);
     }
 
@@ -177,19 +191,28 @@ public sealed class SyncEngine : IDisposable
 
             long journaled = _state.Journaled.GetValueOrDefault(file.Source);
             var fresh = file.Events.Where(e => e.Seq > journaled).ToList();
-            _journal.Append(fresh);
-            if (fresh.Count > 0) _state.Journaled[file.Source] = fresh[^1].Seq;
-            _state.SourceInstall[file.Source] = install.FlavorPath;
+
+            // Keep the dirty flag through a failed write. A retry of the same file sees the watermarks
+            // already in memory and must persist them before either sync or installation can publish an ack.
+            var database = await GetItemsUnderGateAsync(ct).ConfigureAwait(false);
+            var items = database.Merge(file.Source, account, install.Flavor, file.Inventory, file.Events);
+            _itemsDirty |= items.Modified;
+            _itemViewChanged |= _itemsDirty;
+            if (_itemsDirty)
+            {
+                _paths.SaveItems(database);
+                _itemsDirty = false;
+            }
 
             // The catalog file holds its own watermark, so it is saved before the link tells the addon to
             // drop what was merged.
             int catalogGenerations = _catalog.MergeFrom(file.Source, file.Catalog);
+            _itemViewChanged |= catalogGenerations > 0;
             if (catalogGenerations > 0) _paths.SaveCatalog(_catalog);
 
-            // Saved whenever its state moved, even with no item changed: an empty place's first snapshot is
-            // still the baseline the next scan is compared with.
-            var items = _items.Merge(file.Source, account, install.Flavor, file.Inventory, file.Events);
-            if (items.Modified) _paths.SaveItems(_items);
+            _journal.Append(fresh);
+            if (fresh.Count > 0) _state.Journaled[file.Source] = fresh[^1].Seq;
+            _state.SourceInstall[file.Source] = install.FlavorPath;
 
             string? uploadError = null;
             if (!string.IsNullOrWhiteSpace(Settings.Endpoint))
@@ -201,7 +224,9 @@ public sealed class SyncEngine : IDisposable
                 AddonFiles.WriteLink(install, acks, DateTimeOffset.UtcNow, CatalogAcksFor(install));
 
             var result = new IngestResult(install, account, file.Source, fresh,
-                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError, catalogGenerations, items.Items);
+                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError, catalogGenerations, items.Items)
+            { ItemViewChanged = _itemViewChanged };
+            _itemViewChanged = false;
             Ingested?.Invoke(result);
             return result;
         }

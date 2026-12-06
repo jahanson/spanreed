@@ -14,8 +14,8 @@ must state what was actually verified.
   where, its details and sell price, the NPCs that dropped it and the vendors that sell it (from the world
   catalog), and a history of looted counts and count changes. "Only items I have" hides items nobody holds.
 - The item database is kept in `items.json` beside the journal. It merges the addon's inventory snapshots
-  (bags, equipped gear, bank and warband bank) and loot events; on first start it fills its loot totals from
-  the journal. Bags, gear and the bank need the next addon release.
+  (bags, equipped gear, bank and warband bank) and loot events. On first start it reads journal events in
+  the background. Bags, gear and the bank need the next addon release.
 
 ### Verification
 
@@ -24,6 +24,10 @@ must state what was actually verified.
   loot totals without double counting across restarts, the shared warband bank, details, search ranking,
   ID search, item sources, and filling a new database from the journal. Each check was confirmed to fail
   against a deliberately broken version of the code it tests.
+- Regression tests cover retrying an item save before acknowledging loot, replaying interleaved journal
+  entries, dating items consumed before logout, and retiring ambiguous holdings from the preview.
+- The Windows UI test in `tests/app/Test-ItemSearch.ps1` checks immediate Enter and Down after a search,
+  a new vendor appearing in the open details, and an unchanged inventory showing its newer scan time.
 - Checked on screen on Windows with a demo game folder and two saves of demo data: the item list and
   search, ID and no-match searches, the held-only filter, the details with history and sources after a live
   save, an item without details, quality colors, keyboard focus from the search box, and the minimum

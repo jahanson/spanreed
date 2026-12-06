@@ -68,7 +68,7 @@ public sealed class Journal(string directory)
     }
 
     /// <summary>Every event in the journal, oldest file first.</summary>
-    public IEnumerable<SpanreedEvent> ReadAll()
+    public IEnumerable<SpanreedEvent> ReadAll(CancellationToken ct = default)
     {
         if (!System.IO.Directory.Exists(Directory)) yield break;
         var files = System.IO.Directory.GetFiles(Directory, "events-*.jsonl");
@@ -77,6 +77,7 @@ public sealed class Journal(string directory)
         {
             foreach (var line in File.ReadLines(file))
             {
+                ct.ThrowIfCancellationRequested();
                 if (TryParse(line, out var e)) yield return e;
             }
         }
