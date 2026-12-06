@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "RubyReed.ico"));
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        AppWindow.TitleBar.PreferredTheme = TitleBarTheme.Dark;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         // AppWindow sizes are physical pixels; scale the design size by the monitor's DPI once XAML knows it.
         Root.Loaded += (_, _) =>
