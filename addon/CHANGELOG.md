@@ -8,11 +8,20 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-05
+
 ### Fixed
 
 - Characters were recorded as "Name-" on WoW Forever, which has no realms (its realm functions return an
   empty string). The addon now records the name alone when there is no realm, and keeps "Name-Realm"
   where there is one.
+
+### Verification
+
+- The Lua 5.1 addon test passed in CI. New checks with empty realm functions record "Veriwind" at login
+  and on later events, and an empty normalized realm falls back to the realm name; all three fail against
+  0.2.0. The "Name-Realm" case for other flavors is unchanged.
+- The empty "Veriwind-" was seen in the real game on Forever 1.60.1. The fix has not run in the game yet.
 
 ## [0.2.0] - 2026-12-05
 
