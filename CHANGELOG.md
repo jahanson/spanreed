@@ -24,7 +24,10 @@ must state what was actually verified.
   loot totals without double counting across restarts, the shared warband bank, details, search ranking,
   ID search, item sources, and filling a new database from the journal. Each check was confirmed to fail
   against a deliberately broken version of the code it tests.
-- Not yet checked on screen.
+- Checked on screen on Windows with a demo game folder and two saves of demo data: the item list and
+  search, ID and no-match searches, the held-only filter, the details with history and sources after a live
+  save, an item without details, quality colors, keyboard focus from the search box, and the minimum
+  window size. At the minimum size the list shows about two and a half rows and the details scroll.
 
 ## [0.2.4] - 2026-12-06
 
