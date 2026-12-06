@@ -7,6 +7,21 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-05
+
+### Changed
+
+- The app uses the Ruby Reed icon. `Spanreed.exe` embeds it in ten sizes, the window uses it, and the
+  custom title bar shows it beside the name at the display's pixel density. The minimize, maximize and
+  close buttons now match the dark title bar.
+
+### Verification
+
+- CI passed on Ubuntu and Windows (C# tests, Lua addon test, format check, self-contained publish).
+- In a self-contained Windows x64 publish, all ten icon frames embedded in `Spanreed.exe` matched the
+  approved ICO, and the title-bar images were in the output.
+- This release changes only the app; the addon stays at 0.2.2.
+
 ## [0.2.2] - 2026-12-05
 
 ### Added
