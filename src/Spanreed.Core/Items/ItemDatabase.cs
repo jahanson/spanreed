@@ -35,10 +35,18 @@ public sealed class ItemDatabase
         return flavor + "|" + InventoryScan.Warband + "|" + (hash > 0 ? account[..hash] : account);
     }
 
+    // Set by any change to saved state, including ones that change no item: a new or empty snapshot, a newer
+    // scan with the same counts, or a loot watermark moved past other events.
+    private bool _modified;
+
     /// <summary>Merges one addon file's inventory snapshots, item details and loot events.</summary>
-    /// <returns>How many items changed: new details, new counts or new loot.</returns>
-    public int Merge(string source, string account, string flavor, InventoryScan scan, IEnumerable<SpanreedEvent> events)
+    /// <returns>
+    /// How many items changed (new details, new counts or new loot), and whether anything that items.json
+    /// keeps changed, which can be true with no item changed.
+    /// </returns>
+    public ItemMerge Merge(string source, string account, string flavor, InventoryScan scan, IEnumerable<SpanreedEvent> events)
     {
+        _modified = false;
         var changed = new HashSet<long>();
         MergeDetails(scan.Items, changed);
         foreach (var place in scan.Places)
@@ -47,19 +55,21 @@ public sealed class ItemDatabase
             MergePlace(key, flavor, place, changed);
         }
         MergeLoot(source, events, changed);
-        return changed.Count;
+        return new ItemMerge(changed.Count, _modified || changed.Count > 0);
     }
 
     /// <summary>
     /// Reads loot from journal events that were recorded before this database existed. Events of an addon
-    /// install already merged are skipped, so this may run with any mix of old and new events.
+    /// install already merged are skipped, so this may run with any mix of old and new events, and an event
+    /// the journal holds twice counts once.
     /// </summary>
-    public int MergeLoot(IEnumerable<SpanreedEvent> events)
+    public ItemMerge MergeLoot(IEnumerable<SpanreedEvent> events)
     {
+        _modified = false;
         var changed = new HashSet<long>();
         foreach (var group in events.GroupBy(e => e.Source, StringComparer.Ordinal))
             MergeLoot(group.Key, group, changed);
-        return changed.Count;
+        return new ItemMerge(changed.Count, _modified || changed.Count > 0);
     }
 
     private void MergeDetails(IReadOnlyList<ItemInfo> items, HashSet<long> changed)
@@ -74,6 +84,7 @@ public sealed class ItemDatabase
                 || (!known.Full && !info.Full && info.Time > known.Time && info.Name is not null);
             if (!newer) continue;
             record.Details = info;
+            _modified = true;
             changed.Add(info.Id);
         }
     }
@@ -82,6 +93,7 @@ public sealed class ItemDatabase
     {
         if (!Holders.TryGetValue(key, out var holder))
         {
+            _modified = true;
             Holders[key] = holder = new HolderRecord
             {
                 Name = scan.Place == InventoryScan.Warband ? "Warband bank" : scan.Character,
@@ -112,15 +124,18 @@ public sealed class ItemDatabase
             }
         }
         holder.Places[scan.Place] = new PlaceRecord(scan.Time, new Dictionary<long, long>(scan.Counts), scan.By);
+        _modified = true;
     }
 
     private void MergeLoot(string source, IEnumerable<SpanreedEvent> events, HashSet<long> changed)
     {
         long merged = LootMerged.GetValueOrDefault(source);
         long highest = merged;
+        // A crash between writing the journal and saving its watermark appends the same events again.
+        var seen = new HashSet<long>();
         foreach (var e in events)
         {
-            if (e.Seq <= merged) continue;
+            if (e.Seq <= merged || !seen.Add(e.Seq)) continue;
             highest = Math.Max(highest, e.Seq);
             if (e.Kind != "loot" || e.Number("item") is not long id || id <= 0) continue;
             long count = e.Number("count") is long n && n > 0 ? n : 1;
@@ -133,7 +148,11 @@ public sealed class ItemDatabase
             record.Add(new ItemChange(time, CharacterKey(e.Flavor, e.Character), ItemChange.Loot, count, null));
             changed.Add(id);
         }
-        if (highest > merged) LootMerged[source] = highest;
+        if (highest > merged)
+        {
+            LootMerged[source] = highest;
+            _modified = true;
+        }
     }
 
     private ItemRecord Record(long id)
@@ -156,6 +175,10 @@ public sealed class ItemDatabase
         return held;
     }
 }
+
+/// <param name="Items">How many items changed: new details, new counts or new loot.</param>
+/// <param name="Modified">Whether anything items.json keeps changed, even with no item changed.</param>
+public readonly record struct ItemMerge(int Items, bool Modified);
 
 public sealed class ItemRecord
 {

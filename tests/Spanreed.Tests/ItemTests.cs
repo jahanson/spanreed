@@ -45,12 +45,12 @@ internal static class ItemTests
     private static void MergesSnapshots(Action<string, bool> check)
     {
         var db = new ItemDatabase();
-        int first = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 100, (2589, 20), (2592, 5))), []);
+        int first = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 100, (2589, 20), (2592, 5))), []).Items;
         var linen = db.Items[2589];
         check("items: a place's first scan is its starting point, not history",
             first == 2 && linen.History.Count == 0 && linen.FirstSeen == 100);
 
-        int second = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 200, (2589, 15), (4306, 3))), []);
+        int second = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 200, (2589, 15), (4306, 3))), []).Items;
         check("items: a newer scan records each count that moved, items gone and items new",
             second == 3
             && linen.History.Single() == new ItemChange(200, "_forever_|Anna", "bags", -5, 15)
@@ -58,10 +58,17 @@ internal static class ItemTests
             && db.Items[4306].History.Single() == new ItemChange(200, "_forever_|Anna", "bags", 3, 3));
         check("items: held counts come from the newest scan only", db.HeldCounts()[2589] == 15 && !db.HeldCounts().ContainsKey(2592));
 
-        int again = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 200, (2589, 1))), []);
-        int older = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 150, (2589, 1))), []);
+        int again = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 200, (2589, 1))), []).Items;
+        int older = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 150, (2589, 1))), []).Items;
         check("items: a scan no newer than the saved one changes nothing", again == 0 && older == 0
             && db.HeldCounts()[2589] == 15 && linen.History.Count == 1);
+
+        var empty = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "mail", 205)), []);
+        var unchanged = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 206, (2589, 15), (4306, 3))), []);
+        var repeated = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "mail", 205)), []);
+        check("items: an empty first snapshot or a newer one with the same counts is a change to save, not to an item",
+            empty == new ItemMerge(0, true) && unchanged == new ItemMerge(0, true) && repeated == new ItemMerge(0, false)
+            && db.Holders["_forever_|Anna"].Places["bags"].Time == 206);
 
         // Bags and bank are separate places of the same character.
         db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bank", 210, (2589, 30))), []);
@@ -80,7 +87,7 @@ internal static class ItemTests
         var db = new ItemDatabase();
         db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 100, (2589, 4))), []);
         var events = Events("s", Loot(1, 150, 2589, 2, "Linen Cloth"), Loot(2, 160, 6948, null, "Hearthstone"), Ev(3, 170, "death"));
-        int changed = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 300, (2589, 6))), events);
+        int changed = db.Merge("s", "A#1", Flavor, Scan(Place("Anna", "bags", 300, (2589, 6))), events).Items;
         var linen = db.Items[2589].History;
         check("items: loot adds to the looted total and goes into history in time order",
             changed == 2 && db.Items[2589].Looted == 2 && db.Items[6948].Looted == 1
@@ -88,11 +95,18 @@ internal static class ItemTests
         check("items: a looted item that was never scanned takes its name from the loot",
             db.Items[6948].Details is { Name: "Hearthstone", Full: false } && db.LootMerged["s"] == 3);
 
-        int repeat = db.Merge("s", "A#1", Flavor, InventoryScan.Empty, events);
-        int fromJournal = db.MergeLoot(events);
+        int repeat = db.Merge("s", "A#1", Flavor, InventoryScan.Empty, events).Items;
+        int fromJournal = db.MergeLoot(events).Items;
         check("items: loot already merged is not counted again", repeat == 0 && fromJournal == 0 && db.Items[2589].Looted == 2);
-        int other = db.MergeLoot(Events("other", Loot(1, 400, 2589, 5, "Linen Cloth")));
+        int other = db.MergeLoot(Events("other", Loot(1, 400, 2589, 5, "Linen Cloth"))).Items;
         check("items: each addon install has its own loot watermark", other == 1 && db.Items[2589].Looted == 7);
+
+        // A crash between appending to the journal and saving its watermark writes the same events twice.
+        var fresh = new ItemDatabase();
+        var twice = Events("dup", Loot(1, 100, 2589, 4, "Linen Cloth"), Loot(2, 110, 2589, 1, "Linen Cloth"));
+        var backfill = fresh.MergeLoot([.. twice, .. twice]);
+        check("items: an event the journal holds twice counts once", backfill.Items == 1 && fresh.Items[2589].Looted == 5
+            && fresh.Items[2589].History.Count == 2 && fresh.LootMerged["dup"] == 2);
     }
 
     private static void SharesTheWarbandBank(Action<string, bool> check)
@@ -113,7 +127,7 @@ internal static class ItemTests
         var db = new ItemDatabase();
         db.Merge("s", "A#1", Flavor, new InventoryScan([], [new ItemInfo(6948, "Hearthstone", Quality: 1, Time: 100)]), []);
         db.Merge("s", "A#1", Flavor, new InventoryScan([], [new ItemInfo(6948, "Hearthstone", Quality: 1, Stack: 1, Price: 0, Full: true, Time: 200)]), []);
-        int stale = db.Merge("s", "A#1", Flavor, new InventoryScan([], [new ItemInfo(6948, "Hearthstone (slot)", Time: 300)]), []);
+        int stale = db.Merge("s", "A#1", Flavor, new InventoryScan([], [new ItemInfo(6948, "Hearthstone (slot)", Time: 300)]), []).Items;
         check("items: full details replace a partial view, and a later partial view does not replace them",
             stale == 0 && db.Items[6948].Details is { Full: true, Stack: 1, Name: "Hearthstone" });
     }
@@ -208,6 +222,30 @@ internal static class ItemTests
                 var linen = await engine.GetItemAsync(2589);
                 check("engine: a restarted client reads items.json and counts nothing twice",
                     restarted is { ItemChanges: 0 } && linen is { Looted: 2, Hit.Held: 40 });
+            }
+
+            // An empty bank's first snapshot is saved, so after a restart the first deposit is history, not a baseline.
+            var emptyInstall = new WowInstall(Path.Combine(temp.FullName, "Empty"), Flavor, "1.60.1.71309");
+            var emptyDir = Path.Combine(emptyInstall.AccountsPath, "999#1", "SavedVariables");
+            Directory.CreateDirectory(emptyDir);
+            var emptyFile = Path.Combine(emptyDir, "Spanreed.lua");
+            var emptyPaths = new SpanreedPaths(Path.Combine(temp.FullName, "empty-home"));
+            static string BankFile(long time, string items) =>
+                $"SpanreedDB = {{ [\"id\"] = \"bank\", [\"inventory\"] = {{ [\"Anna\"] = {{ [\"bank\"] = {{ [\"t\"] = {time}, [\"items\"] = {{ {items} }} }} }} }} }}";
+            File.WriteAllText(emptyFile, BankFile(100, ""));
+            using (var engine = new SyncEngine(emptyPaths))
+            {
+                var first = await engine.IngestFileAsync(emptyInstall, emptyFile);
+                check("engine: an empty bank's first snapshot is saved although no item changed",
+                    first is { ItemChanges: 0 } && File.Exists(emptyPaths.ItemsFile));
+            }
+            File.WriteAllText(emptyFile, BankFile(200, "[2589] = 5"));
+            using (var engine = new SyncEngine(emptyPaths))
+            {
+                await engine.IngestFileAsync(emptyInstall, emptyFile);
+                var deposit = await engine.GetItemAsync(2589);
+                check("engine: after a restart, the first deposit into that bank is recorded as history",
+                    deposit is { History: [{ Place: "bank", Delta: 5, Count: 5, Holder: "Anna" }] });
             }
 
             // Without items.json (a new install of this version, or a file set aside), loot comes back from the journal.

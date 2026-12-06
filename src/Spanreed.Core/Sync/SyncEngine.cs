@@ -53,8 +53,7 @@ public sealed class SyncEngine : IDisposable
         {
             // A new item database starts with the loot already in the journal.
             _items = new ItemDatabase();
-            _items.MergeLoot(_journal.ReadAll());
-            if (_items.LootMerged.Count > 0) paths.SaveItems(_items);
+            if (_items.MergeLoot(_journal.ReadAll()).Modified) paths.SaveItems(_items);
         }
     }
 
@@ -187,8 +186,10 @@ public sealed class SyncEngine : IDisposable
             int catalogGenerations = _catalog.MergeFrom(file.Source, file.Catalog);
             if (catalogGenerations > 0) _paths.SaveCatalog(_catalog);
 
-            int itemChanges = _items.Merge(file.Source, account, install.Flavor, file.Inventory, file.Events);
-            if (itemChanges > 0) _paths.SaveItems(_items);
+            // Saved whenever its state moved, even with no item changed: an empty place's first snapshot is
+            // still the baseline the next scan is compared with.
+            var items = _items.Merge(file.Source, account, install.Flavor, file.Inventory, file.Events);
+            if (items.Modified) _paths.SaveItems(_items);
 
             string? uploadError = null;
             if (!string.IsNullOrWhiteSpace(Settings.Endpoint))
@@ -200,7 +201,7 @@ public sealed class SyncEngine : IDisposable
                 AddonFiles.WriteLink(install, acks, DateTimeOffset.UtcNow, CatalogAcksFor(install));
 
             var result = new IngestResult(install, account, file.Source, fresh,
-                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError, catalogGenerations, itemChanges);
+                file.Events.Count, acks.GetValueOrDefault(file.Source), uploadError, catalogGenerations, items.Items);
             Ingested?.Invoke(result);
             return result;
         }
