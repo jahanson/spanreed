@@ -14,7 +14,7 @@ internal static class ItemTests
         ReadsTheAddonOutput(check, fixture);
         MergesSnapshots(check);
         MergesLoot(check);
-        SharesTheWarbandBank(check);
+        MergesSyntheticWarbandFolders(check);
         KeepsTheBestDetails(check);
         DatesItemsGoneBeforeTheNextSave(check);
         Searches(check);
@@ -111,17 +111,18 @@ internal static class ItemTests
             && fresh.Items[2589].History.Count == 2 && fresh.LootMerged["dup"] == 2);
     }
 
-    private static void SharesTheWarbandBank(Action<string, bool> check)
+    private static void MergesSyntheticWarbandFolders(Action<string, bool> check)
     {
         var db = new ItemDatabase();
         db.Merge("one", "123456#1", Flavor, Scan(Warband(100, "Anna", (2592, 10))), []);
         db.Merge("two", "123456#2", Flavor, Scan(Warband(200, "Joe", (2592, 4))), []);
         db.Merge("one", "123456#1", Flavor, Scan(Warband(150, "Anna", (2592, 99))), []);
         var holder = db.Holders[ItemDatabase.WarbandKey(Flavor, "123456#1")];
-        check("items: game licenses of one Battle.net account share one warband bank, newest scan wins",
+        check("items: matching numeric prefixes in synthetic folders use the newest warband snapshot",
             db.Holders.Count == 1 && db.HeldCounts()[2592] == 4 && holder.Places["warband"].By == "Joe" && holder.Name == "Warband bank");
         db.Merge("three", "999#1", Flavor, Scan(Warband(300, "Kel", (2592, 1))), []);
-        check("items: another Battle.net account has its own warband bank", db.Holders.Count == 2 && db.HeldCounts()[2592] == 5);
+        check("items: distinct numeric prefixes in synthetic folders keep separate warband snapshots",
+            db.Holders.Count == 2 && db.HeldCounts()[2592] == 5);
     }
 
     private static void KeepsTheBestDetails(Action<string, bool> check)
@@ -244,11 +245,50 @@ internal static class ItemTests
             && correctedView.Looted == 5 && correctedView.History is [{ Holder: "Anna", Place: ItemChange.Loot }]);
     }
 
+    private static async Task KeepsPersonalBanksSeparateAsync(Action<string, bool> check, string root)
+    {
+        var install = new WowInstall(Path.Combine(root, "named-licenses"), Flavor, "1.60.1.71309");
+        var paths = new SpanreedPaths(Path.Combine(root, "personal-banks"));
+        string WriteBank(string license, string character, int time, int count)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(install.AccountsPath, license, "SavedVariables"));
+            var file = Path.Combine(dir.FullName, SyncEngine.FileName);
+            File.WriteAllText(file, $$$"""
+                SpanreedDB = { id = "source-{{{license}}}", inventory = {
+                  ["{{{character}}}"] = { bank = { t = {{{time}}}, items = { [2589] = {{{count}}} } } }
+                } }
+                """);
+            return file;
+        }
+
+        WriteBank("MAPLE", "Mira Vale", 100, 20);
+        WriteBank("CEDAR", "Mira Glen", 110, 7);
+        using (var engine = new SyncEngine(paths))
+        {
+            foreach (var file in SyncEngine.AccountFiles(install))
+                await engine.IngestFileAsync(install, file);
+            var first = await engine.GetItemAsync(2589);
+            check("engine: both named licenses contribute their characters' personal banks",
+                first is { Hit.Held: 27, Locations.Count: 2 } && first.Locations.Contains(new ItemLocation("Mira Vale", "bank", 20, 100))
+                && first.Locations.Contains(new ItemLocation("Mira Glen", "bank", 7, 110)));
+            var updated = WriteBank("MAPLE", "Mira Vale", 200, 3);
+            await engine.IngestFileAsync(install, updated);
+        }
+
+        using var restarted = new SyncEngine(paths);
+        var result = await restarted.GetItemAsync(2589);
+        check("engine: replacing one personal bank preserves the other character's count and scan time after restart",
+            result is { Hit.Held: 10, Locations.Count: 2, History: [{ Holder: "Mira Vale", Place: "bank", Delta: -17, Count: 3 }] }
+            && result.Locations.Contains(new ItemLocation("Mira Vale", "bank", 3, 200))
+            && result.Locations.Contains(new ItemLocation("Mira Glen", "bank", 7, 110)));
+    }
+
     private static async Task PersistsAndBackfillsAsync(Action<string, bool> check, string fixture)
     {
         var temp = Directory.CreateTempSubdirectory("spanreed-items-");
         try
         {
+            await KeepsPersonalBanksSeparateAsync(check, temp.FullName);
             var install = new WowInstall(Path.Combine(temp.FullName, "World of Warcraft"), Flavor, "1.60.1.71309");
             var svDir = Path.Combine(install.AccountsPath, "123456#1", "SavedVariables");
             Directory.CreateDirectory(svDir);

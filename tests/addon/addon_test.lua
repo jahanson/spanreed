@@ -365,6 +365,19 @@ do
   fire(f, "BAG_CONTAINER_UPDATE")
   check("bank: removing a socketed bag accepts a genuinely empty socket",
     inv.bank.items[4245] == nil and inv.bank.items[2770] == nil and inv.bank.items[2589] == 20)
+  local savedWarband = SpanreedDB.warband
+  bankTypesViewable[2] = true
+  C_PlayerInfo = { IsAccountBankEnabled = function() return false end }
+  containers[15][1].stackCount = 16
+  containers[6][2].stackCount = 17
+  fire(f, "BAG_CONTAINER_UPDATE")
+  check("bank: a disabled account bank preserves its snapshot while personal deposits update",
+    SpanreedDB.warband == savedWarband and inv.bank.items[2589] == 17)
+  C_PlayerInfo.IsAccountBankEnabled = function() return true end
+  fire(f, "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED")
+  check("bank: enabling the account bank lets the next update record its contents", SpanreedDB.warband.items[2592] == 16)
+  C_PlayerInfo, bankTypesViewable[2] = nil, nil
+  containers[6][2].stackCount, containers[15][1].stackCount = 20, 10
   fire(f, "BANKFRAME_CLOSED")
   units.npc = oldNpc
 end

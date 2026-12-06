@@ -747,6 +747,8 @@ local function scanBank()
   local bags = Enum.BagIndex or {}
   local character = bankCounts(types.Character, bags.Characterbanktab)
   if character then holdings().bank = { t = time(), items = character } end
+  local accountBankEnabled = api("C_PlayerInfo.IsAccountBankEnabled")
+  if accountBankEnabled and not accountBankEnabled() then return end
   local warband = bankCounts(types.Account, bags.Accountbanktab)
   if warband then db.warband = { t = time(), by = me, items = warband } end
 end

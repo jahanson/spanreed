@@ -26,6 +26,9 @@ must state what was actually verified.
   against a deliberately broken version of the code it tests.
 - Regression tests cover retrying an item save before acknowledging loot, replaying interleaved journal
   entries, dating items consumed before logout, and retiring ambiguous holdings from the preview.
+- The maintainer reported separate personal banks on Forever. A desktop sync test checks independent bank
+  updates from two synthetic named account folders. Shared-bank grouping across Retail licenses still
+  needs live verification.
 - The Windows UI test in `tests/app/Test-ItemSearch.ps1` checks that search stays open when the database
   is locked and that Retry recovers the same query after a blocked journal replay. It also covers keyboard
   navigation, live vendor and scan-time updates, and a 1,000-item result count at minimum window width.

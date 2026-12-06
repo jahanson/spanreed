@@ -28,8 +28,8 @@ public sealed class ItemDatabase
     public static string CharacterKey(string flavor, string character) => flavor + "|" + character;
 
     /// <summary>
-    /// The warband bank belongs to the Battle.net account, which WTF names its account folders after
-    /// ("ID#1", "ID#2" for each game license), so every license's addon reports the same bank.
+    /// Groups warband snapshots within a flavor by the folder prefix before '#' or the full folder name.
+    /// This heuristic cannot establish a license's Battle.net owner or region.
     /// </summary>
     public static string WarbandKey(string flavor, string account)
     {

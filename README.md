@@ -40,6 +40,10 @@ WoW Forever ──(/reload, logout)──▶ WTF\Account\NAME\SavedVariables\Spa
   newest scan, and `items.json` records the difference as history. The bank can only be read while it is
   open, so its snapshot is as old as the last bank visit. Loot totals come from events, with their own
   watermark in `items.json`; a new `items.json` starts from the journal's loot.
+- Personal banks are tracked per character. On clients with a shared warband bank, the app groups bank
+  snapshots by game flavor and the part of the account folder name before `#`, using the whole name for
+  legacy folders. For multiple WoW licenses this can count one bank twice or replace one bank's snapshot
+  with another's. The folder rule still needs validation against shared banks on a live Retail install.
 - WoW Forever runs the mainline UI family (the `forever` branch of Gethe/wow-ui-source), not Classic Era's:
   read API shapes there, and treat secret values as unknown.
 - TOCs get the install's own interface number from `product.db` (WoW Forever 1.60.1 is 16001).
