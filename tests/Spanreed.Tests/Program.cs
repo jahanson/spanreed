@@ -84,6 +84,31 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         EventFormatter.Describe(reloads.Events[0]) is { Title: "Synced", Detail: "Stranglethorn Vale · 8g 87s 71c" });
     Check("feed: a plain reload reads as Reloaded the UI", EventFormatter.Describe(reloads.Events[1]).Title == "Reloaded the UI");
 
+    var quests = EventReader.Read(
+        """
+        SpanreedDB = { ["id"] = "q", ["events"] = {
+          { ["seq"] = 1, ["k"] = "quest_accepted", ["title"] = "Same title", ["quest"] = 617 },
+          { ["seq"] = 2, ["k"] = "quest_accepted", ["title"] = "Same title", ["quest"] = 623 },
+          { ["seq"] = 3, ["k"] = "quest_done", ["title"] = "Same title", ["quest"] = 617, ["xp"] = 120, ["reward"] = 250 },
+          { ["seq"] = 4, ["k"] = "quest_done", ["title"] = "Same title", ["quest"] = 623 },
+          { ["seq"] = 5, ["k"] = "quest_done", ["quest"] = 617 },
+          { ["seq"] = 6, ["k"] = "quest_accepted", ["title"] = "Same title" },
+          { ["seq"] = 7, ["k"] = "quest_accepted", ["title"] = " ", ["quest"] = 0 },
+          { ["seq"] = 8, ["k"] = "quest_done", ["title"] = "Same title", ["quest"] = -1 },
+          { ["seq"] = 9, ["k"] = "quest_done" },
+        } }
+        """u8, "ACCOUNT", "_forever_", "1.60.1.71309")!;
+    var questText = quests.Events.Select(EventFormatter.Describe).ToArray();
+    Check("feed: accepted quests with the same title show their distinct IDs",
+        questText[0].Title == "Accepted Same title (#617)" && questText[1].Title == "Accepted Same title (#623)");
+    Check("feed: turned-in quests with the same title show their distinct IDs and keep rewards",
+        questText[2] is { Title: "Turned in Same title (#617)", Detail: "120 XP · 2s 50c" }
+        && questText[3].Title == "Turned in Same title (#623)");
+    Check("feed: a quest missing its title or ID shows the available value",
+        questText[4].Title == "Turned in quest 617" && questText[5].Title == "Accepted Same title");
+    Check("feed: blank titles and nonpositive or missing quest IDs leave no placeholders",
+        questText[6].Title == "Accepted quest" && questText[7].Title == "Turned in Same title" && questText[8].Title == "Turned in quest");
+
     // --- World catalog generations ---
     Check("catalog: the first session is generation 1", file.Catalog.Count == 1 && file.Catalog[0].Number == 1);
     var catalog = new WorldCatalog();
