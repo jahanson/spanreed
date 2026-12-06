@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -7,6 +9,7 @@ using Spanreed.Core.Wow;
 
 namespace Spanreed.App;
 
+/// <summary>One event as a line: a single feed row, or one line of an expanded run.</summary>
 public sealed class FeedItem
 {
     public FeedItem(SpanreedEvent e)
@@ -14,17 +17,10 @@ public sealed class FeedItem
         var text = EventFormatter.Describe(e);
         Title = text.Title;
         Glyph = text.Glyph;
-        var detail = text.Detail.Length > 0 ? $"{text.Detail}  ·  " : "";
-        Detail = $"{detail}{e.Character}";
-        TimeText = e.Time.ToLocalTime().ToString("HH:mm:ss", System.Globalization.CultureInfo.CurrentCulture);
-        Key = $"{e.Source}:{e.Seq}";
-        GlyphBrush = (Brush)Application.Current.Resources[e.Kind switch
-        {
-            "death" => "SrRuby",
-            "money" or "level" or "quest_done" => "SrGood",
-            "loot" => "SrWarn",
-            _ => "SrMuted",
-        }];
+        Detail = WithCharacter(text.Detail, e.Character);
+        TimeText = Clock(e.Time);
+        Key = KeyOf(e);
+        GlyphBrush = BrushFor(e.Kind);
     }
 
     public string Key { get; }
@@ -33,6 +29,138 @@ public sealed class FeedItem
     public string TimeText { get; }
     public string Glyph { get; }
     public Brush GlyphBrush { get; }
+
+    public static string KeyOf(SpanreedEvent e) => $"{e.Source}:{e.Seq}";
+
+    internal static string Clock(DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
+
+    internal static string WithCharacter(string detail, string character) => detail.Length > 0 ? $"{detail}  ·  {character}" : character;
+
+    internal static Brush BrushFor(string kind) => (Brush)Application.Current.Resources[kind switch
+    {
+        "death" => "SrRuby",
+        "money" or "level" or "quest_done" => "SrGood",
+        "loot" => "SrWarn",
+        _ => "SrMuted",
+    }];
+}
+
+/// <summary>
+/// A live-feed row: one event, or a collapsed run of same-kind events (<see cref="FeedGrouping"/>) that
+/// expands to every line. Grouping is display-only; the journal keeps each event.
+/// </summary>
+public sealed class FeedRow : INotifyPropertyChanged
+{
+    private SpanreedEvent[] _events = [];
+
+    public FeedRow(string key, SpanreedEvent[] newestFirst)
+    {
+        Key = key;
+        IsGroup = newestFirst.Length > 1;
+        Glyph = EventFormatter.Describe(newestFirst[0]).Glyph;
+        GlyphBrush = FeedItem.BrushFor(newestFirst[0].Kind);
+        Update(newestFirst);
+    }
+
+    public string Key { get; }
+    public bool IsGroup { get; }
+    public string Glyph { get; }
+    public Brush GlyphBrush { get; }
+    public string Title { get; private set => Set(ref field, value); } = "";
+    public string Detail { get; private set => Set(ref field, value); } = "";
+    public string TimeText { get; private set => Set(ref field, value); } = "";
+    public ObservableCollection<FeedItem> Lines { get; } = [];
+
+    public bool IsExpanded
+    {
+        get;
+        private set
+        {
+            if (!Set(ref field, value)) return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ChevronGlyph)));
+        }
+    }
+
+    public string ChevronGlyph => IsExpanded ? "\uE70E" : "\uE70D";
+
+    /// <summary>Takes the row's events again, newest first; a run grows at the top as new events arrive.</summary>
+    public void Update(SpanreedEvent[] newestFirst)
+    {
+        if (_events.Length == newestFirst.Length && _events.Length > 0
+            && ReferenceEquals(_events[0], newestFirst[0]) && ReferenceEquals(_events[^1], newestFirst[^1])) return;
+        _events = newestFirst;
+        var newest = newestFirst[0];
+        if (IsGroup)
+        {
+            var text = EventFormatter.DescribeRun(newestFirst);
+            Title = text.Title;
+            Detail = FeedItem.WithCharacter(text.Detail, newest.Character);
+            TimeText = $"{FeedItem.Clock(newestFirst[^1].Time)}–{FeedItem.Clock(newest.Time)}";
+            if (IsExpanded) SyncLines();
+        }
+        else
+        {
+            var line = new FeedItem(newest);
+            Title = line.Title;
+            Detail = line.Detail;
+            TimeText = line.TimeText;
+        }
+    }
+
+    public void Toggle()
+    {
+        if (!IsGroup) return;
+        IsExpanded = !IsExpanded;
+        if (IsExpanded) SyncLines();
+        else Lines.Clear();
+    }
+
+    private void SyncLines() => FeedRows.Reconcile(Lines, _events, FeedItem.KeyOf, line => line.Key, e => new FeedItem(e), static (_, _) => { });
+
+    // Screen readers read a list item's ToString().
+    public override string ToString() => IsGroup
+        ? $"{Title}, {Detail}, {TimeText}, {(IsExpanded ? "expanded" : "collapsed")}"
+        : $"{Title}, {Detail}, {TimeText}";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private bool Set<T>(ref T storage, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(storage, value)) return false;
+        storage = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+}
+
+internal static class FeedRows
+{
+    /// <summary>
+    /// Makes <paramref name="rows"/> match <paramref name="desired"/> by key, keeping the row objects (and an
+    /// expanded run's state) that are still wanted, so the list animates only what changed.
+    /// </summary>
+    public static void Reconcile<TRow, TSource>(ObservableCollection<TRow> rows, IReadOnlyList<TSource> desired,
+        Func<TSource, string> keyOf, Func<TRow, string> rowKey, Func<TSource, TRow> create, Action<TRow, TSource> update)
+    {
+        var present = new HashSet<string>(rows.Select(rowKey), StringComparer.Ordinal);
+        for (int i = 0; i < desired.Count; i++)
+        {
+            string key = keyOf(desired[i]);
+            if (!present.Contains(key))
+            {
+                rows.Insert(i, create(desired[i]));
+                continue;
+            }
+            // Rows ahead of the match are no longer wanted here; one that is wanted later is created again.
+            while (!string.Equals(rowKey(rows[i]), key, StringComparison.Ordinal))
+            {
+                present.Remove(rowKey(rows[i]));
+                rows.RemoveAt(i);
+            }
+            update(rows[i], desired[i]);
+        }
+        while (rows.Count > desired.Count) rows.RemoveAt(rows.Count - 1);
+    }
 }
 
 public sealed class InstallItem(WowInstall install) : INotifyPropertyChanged

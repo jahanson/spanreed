@@ -7,6 +7,14 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+### Changed
+
+- The live feed collapses a run of more than five events of one kind for one character into a single
+  summary row, which expands to every line when clicked. Gold changes show their count, net change and the
+  balance before and after ("14 gold changes, net +3g 12s 4c"); loot shows item totals; quests, zones,
+  deaths and UI reloads get their own summaries. Grouping is display-only: the journal and uploads still keep
+  every event.
+
 ## [0.2.3] - 2026-12-05
 
 ### Changed

@@ -84,6 +84,47 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
         EventFormatter.Describe(reloads.Events[0]) is { Title: "Synced", Detail: "Stranglethorn Vale · 8g 87s 71c" });
     Check("feed: a plain reload reads as Reloaded the UI", EventFormatter.Describe(reloads.Events[1]).Title == "Reloaded the UI");
 
+    // --- Live feed: runs of more than 5 same-kind events collapse into one summary row ---
+    // Events are built chronologically like the addon writes them; the feed lists them newest first.
+    static List<SpanreedEvent> NewestFirst(string events) =>
+        [.. Enumerable.Reverse(EventReader.Read(System.Text.Encoding.UTF8.GetBytes($"SpanreedDB = {{ [\"id\"] = \"feed\", [\"events\"] = {{ {events} }} }}"),
+            "ACCOUNT", "_forever_", "1.60.1.71309")!.Events)];
+    static string Ev(int seq, string kind, string extra, string character = "Veriwind") =>
+        $"{{ [\"seq\"] = {seq}, [\"t\"] = {1764900000 + seq * 7}, [\"k\"] = \"{kind}\", [\"c\"] = \"{character}\"{extra} }}, ";
+
+    // One money change, then 5 loots, then 6 money changes. Only the 6 collapse; 5 is not "over 5", and the
+    // lone older money change is not part of the run because the loots sit between them.
+    var mixed = NewestFirst(Ev(1, "money", ", [\"money\"] = 100, [\"delta\"] = 100")
+        + string.Concat(Enumerable.Range(2, 5).Select(i => Ev(i, "loot", ", [\"item\"] = 2589, [\"name\"] = \"Linen Cloth\"")))
+        + string.Concat(Enumerable.Range(7, 6).Select(i => Ev(i, "money", $", [\"money\"] = {100 + i}, [\"delta\"] = 1"))));
+    Check("feed: 6 same-kind events collapse into one row, a run of 5 and a separated event stay as single rows",
+        FeedGrouping.Group(mixed).SequenceEqual([new FeedRange(0, 6), new(6, 1), new(7, 1), new(8, 1), new(9, 1), new(10, 1), new(11, 1)]));
+
+    var twoCharacters = NewestFirst(string.Concat(Enumerable.Range(1, 6).Select(i =>
+        Ev(i, "money", ", [\"money\"] = 100, [\"delta\"] = 1", i <= 3 ? "Veriwind" : "Ixchel"))));
+    Check("feed: a run is one character's; 3 + 3 from two characters stay as single rows",
+        FeedGrouping.Group(twoCharacters).Count == 6);
+
+    // Gold before the run was 8g 87s 71c. Changes: +2s 65c, -20s, -20s, +4s 35c, +31s 57c, +25s 87c.
+    var gold = NewestFirst(Ev(1, "money", ", [\"money\"] = 89036, [\"delta\"] = 265") + Ev(2, "money", ", [\"money\"] = 87036, [\"delta\"] = -2000")
+        + Ev(3, "money", ", [\"money\"] = 85036, [\"delta\"] = -2000") + Ev(4, "money", ", [\"money\"] = 85471, [\"delta\"] = 435")
+        + Ev(5, "money", ", [\"money\"] = 88628, [\"delta\"] = 3157") + Ev(6, "money", ", [\"money\"] = 91215, [\"delta\"] = 2587"));
+    Check("feed: a gold run reads as its count and net change, from the balance before it to the one after",
+        EventFormatter.DescribeRun(gold) is { Title: "6 gold changes, net +24s 44c", Detail: "8g 87s 71c → 9g 12s 15c" });
+
+    // Copper Ore 1 (no count) + 2 is looted first, Linen Cloth 2 + 3 + 1 more, then Malachite and Rough Stone once each.
+    var loots = NewestFirst(Ev(1, "loot", ", [\"name\"] = \"Copper Ore\"") + Ev(2, "loot", ", [\"name\"] = \"Linen Cloth\", [\"count\"] = 2")
+        + Ev(3, "loot", ", [\"name\"] = \"Linen Cloth\", [\"count\"] = 3") + Ev(4, "loot", ", [\"name\"] = \"Malachite\", [\"count\"] = 1")
+        + Ev(5, "loot", ", [\"name\"] = \"Copper Ore\", [\"count\"] = 2") + Ev(6, "loot", ", [\"name\"] = \"Rough Stone\"")
+        + Ev(7, "loot", ", [\"name\"] = \"Linen Cloth\", [\"count\"] = 1"));
+    Check("feed: a loot run totals each item, largest first, and counts the rest",
+        EventFormatter.DescribeRun(loots) is { Title: "Looted 7 times", Detail: "Linen Cloth x6 · Copper Ore x3 · Malachite · 1 more" });
+
+    var reloadRun = NewestFirst(string.Concat(Enumerable.Range(1, 6).Select(i =>
+        Ev(i, "reload", $"{(i % 3 == 0 ? ", [\"sync\"] = true" : "")}, [\"zone\"] = \"Stranglethorn Vale\", [\"money\"] = 88771"))));
+    Check("feed: a reload run says how many came from /spanreed sync",
+        EventFormatter.DescribeRun(reloadRun) is { Title: "Reloaded the UI 6 times", Detail: "2 from /spanreed sync · Stranglethorn Vale · 8g 87s 71c" });
+
     // --- World catalog generations ---
     Check("catalog: the first session is generation 1", file.Catalog.Count == 1 && file.Catalog[0].Number == 1);
     var catalog = new WorldCatalog();
