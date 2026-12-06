@@ -15,6 +15,19 @@ local function newId()
   return string.format("%08x%08x", time(), math.random(0, 0x7fffffff))
 end
 
+-- "Name-Realm" where the game has realms. WoW Forever has none: its realm functions return an empty
+-- string, so the character is the name alone (never "Name-").
+local function realmName(value)
+  if type(value) ~= "string" or (_G.issecretvalue and _G.issecretvalue(value)) then return nil end
+  local name = value:gsub("[%s%-]", "")
+  return name ~= "" and name or nil
+end
+local function character()
+  local realm = realmName(GetNormalizedRealmName and GetNormalizedRealmName()) or realmName(GetRealmName())
+  local name = UnitName("player")
+  return realm and (name .. "-" .. realm) or name
+end
+
 local function push(kind, data)
   if not db then return end
   local seq = db.nextSeq
@@ -572,8 +585,7 @@ function handlers.ADDON_LOADED(name)
 end
 
 function handlers.PLAYER_LOGIN()
-  local realm = GetNormalizedRealmName and GetNormalizedRealmName() or GetRealmName()
-  me = UnitName("player") .. "-" .. (realm or "?")
+  me = character()
   lastMoney = GetMoney()
   local _, class = UnitClass("player")
   push("login", { level = UnitLevel("player"), class = class, money = lastMoney, zone = zoneName(), map = mapId() })

@@ -60,6 +60,18 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     Check("addon output: probe feed text counts present APIs", probeText.Title.StartsWith("Game API check: ", StringComparison.Ordinal)
         && probeText.Title.EndsWith(" present", StringComparison.Ordinal) && probeText.Detail.StartsWith("Missing: ", StringComparison.Ordinal));
 
+    Check("addon output: the character keeps its realm", file.Events.All(e => e.Character == "Veriwind-Horizon"));
+
+    // Addon 0.2.0 and earlier wrote "Name-" on WoW Forever, which has no realms.
+    var emptyRealm = EventReader.Read(
+        "SpanreedDB = { [\"id\"] = \"old\", [\"events\"] = { { [\"seq\"] = 1, [\"t\"] = 1764900000, [\"k\"] = \"logout\", [\"c\"] = \"Veriwind-\" } } }"u8,
+        "ACCOUNT", "_forever_", "1.60.1.71309")!;
+    Check("character: a recorded trailing hyphen is dropped and the raw value kept",
+        emptyRealm.Events.Single().Character == "Veriwind" && emptyRealm.Events.Single().Text("c") == "Veriwind-");
+    Check("character: a journal line with an empty realm reads as the name alone",
+        Journal.TryParse("""{"source":"s","event":{"seq":1,"t":1764900000,"k":"logout","c":"Veriwind-"}}""", out var journaled)
+        && journaled.Character == "Veriwind");
+
     // --- World catalog generations ---
     Check("catalog: the first session is generation 1", file.Catalog.Count == 1 && file.Catalog[0].Number == 1);
     var catalog = new WorldCatalog();

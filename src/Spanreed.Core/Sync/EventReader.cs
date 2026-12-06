@@ -34,7 +34,7 @@ public static class EventReader
                     source, account, flavor, gameVersion, seq,
                     DateTimeOffset.FromUnixTimeSeconds(e["t"].AsInt64),
                     e["k"].AsString ?? "unknown",
-                    e["c"].AsString ?? "",
+                    SpanreedEvent.CharacterName(e["c"].AsString),
                     ToJson(e)));
             }
         }

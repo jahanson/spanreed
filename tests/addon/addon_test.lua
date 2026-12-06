@@ -444,6 +444,30 @@ local readable = cat.loot["npc:303"]
 check("loot: a restricted contributor leaves only the readable source's quantity",
   size(cat.loot) == beforeMixed + 1 and readable and readable.opens == 1 and readable.items[2589].total == 2)
 
+-- WoW Forever has no realms: both realm functions return an empty string, so the character is the name
+-- alone, never "Veriwind-". Other flavors keep "Name-Realm" (above).
+local function lastEvent(kind)
+  local events = SpanreedDB.events
+  for i = #events, 1, -1 do if events[i].k == kind then return events[i] end end
+end
+GetNormalizedRealmName = function() return "" end
+GetRealmName = function() return "" end
+f = load()
+fire(f, "ADDON_LOADED", "Spanreed")
+fire(f, "PLAYER_LOGIN")
+check("character: without a realm the name stands alone", lastEvent("login").c == "Veriwind")
+money = money + 5
+fire(f, "PLAYER_MONEY")
+check("character: later events keep the name alone", lastEvent("money").c == "Veriwind")
+-- An empty normalized name falls back to the display name, without its spaces.
+GetRealmName = function() return "Argent Dawn" end
+f = load()
+fire(f, "ADDON_LOADED", "Spanreed")
+fire(f, "PLAYER_LOGIN")
+check("character: an empty normalized realm falls back to the realm name", lastEvent("login").c == "Veriwind-ArgentDawn")
+GetNormalizedRealmName = function() return "Horizon" end
+GetRealmName = function() return "Horizon" end
+
 -- Upgrade an existing flat v1 catalog before collecting any new observations.
 SpanreedDB = { id = "previous", catalog = { v = 1, gen = 1, vendor = { [1250] = { items = { [6270] = { limit = 1 } } } } } }
 f = load()

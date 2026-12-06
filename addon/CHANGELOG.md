@@ -8,6 +8,12 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ## [Unreleased]
 
+### Fixed
+
+- Characters were recorded as "Name-" on WoW Forever, which has no realms (its realm functions return an
+  empty string). The addon now records the name alone when there is no realm, and keeps "Name-Realm"
+  where there is one.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

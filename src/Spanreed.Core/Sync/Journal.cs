@@ -82,7 +82,7 @@ public sealed class Journal(string directory)
                 data.TryGetProperty("seq", out var s) ? s.GetInt64() : 0,
                 DateTimeOffset.FromUnixTimeSeconds(data.TryGetProperty("t", out var t) ? t.GetInt64() : 0),
                 data.TryGetProperty("k", out var k) ? k.GetString() ?? "unknown" : "unknown",
-                data.TryGetProperty("c", out var c) ? c.GetString() ?? "" : "",
+                SpanreedEvent.CharacterName(data.TryGetProperty("c", out var c) ? c.GetString() : null),
                 data);
             return true;
         }
