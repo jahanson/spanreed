@@ -14,6 +14,8 @@ must state what was actually verified.
   balance before and after ("14 gold changes, net +3g 12s 4c"); loot shows item totals; quests, zones,
   deaths and UI reloads get their own summaries. Grouping is display-only: the journal and uploads still keep
   every event.
+- Accepted and turned-in quests now show the quest ID beside the title in the live feed, including for
+  previously recorded events that contain an ID.
 
 ## [0.2.3] - 2026-12-05
 
