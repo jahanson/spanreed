@@ -7,6 +7,25 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+### Added
+
+- An Items page beside the live feed (Ctrl+F) searches every item the addon has seen by name, type or item
+  ID ("2589" or "#2589"). Each item shows how many your characters and the warband bank have now and
+  where, its details and sell price, the NPCs that dropped it and the vendors that sell it (from the world
+  catalog), and a history of looted counts and count changes. "Only items I have" hides items nobody holds.
+- The item database is kept in `items.json` beside the journal. It merges the addon's inventory snapshots
+  (bags, equipped gear, bank and warband bank) and loot events; on first start it fills its loot totals from
+  the journal. Bags, gear and the bank need the next addon release.
+
+### Verification
+
+- The C# harness covers reading the addon's inventory output, snapshot merging (a place's first scan is its
+  baseline, newer scans record each change, older or repeated scans change nothing), the history limit,
+  loot totals without double counting across restarts, the shared warband bank, details, search ranking,
+  ID search, item sources, and filling a new database from the journal. Each check was confirmed to fail
+  against a deliberately broken version of the code it tests.
+- Not yet checked on screen.
+
 ## [0.2.4] - 2026-12-06
 
 ### Changed

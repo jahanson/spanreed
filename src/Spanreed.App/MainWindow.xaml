@@ -15,7 +15,89 @@
                     </DoubleAnimation.EasingFunction>
                 </DoubleAnimation>
             </Storyboard>
+
+            <!-- Item details: a place, a source or a history entry. -->
+            <DataTemplate x:Key="ItemLineTemplate" x:DataType="local:ItemLine">
+                <Grid ColumnSpacing="12" Padding="0,5">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="1">
+                        <TextBlock Text="{x:Bind Primary}" FontSize="13" Foreground="{x:Bind PrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind Secondary}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{x:Bind Value}" FontFamily="{StaticResource SrMono}" FontSize="12.5"
+                               Foreground="{StaticResource SrForeground}" VerticalAlignment="Center" />
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="ItemFactTemplate" x:DataType="local:ItemFact">
+                <Grid ColumnSpacing="12" Padding="0,3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="120" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{x:Bind Label}" FontSize="12.5" Foreground="{StaticResource SrMuted}" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind Value}" FontSize="12.5" Foreground="{StaticResource SrForeground}" TextWrapping="Wrap" />
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="ItemDetailTemplate" x:DataType="local:ItemDetailModel">
+                <StackPanel Spacing="20">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{x:Bind Name}" Foreground="{x:Bind NameBrush}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="{x:Bind Subtitle}" FontSize="12.5" Foreground="{StaticResource SrMuted}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Background="{StaticResource SrCardHover}" BorderBrush="{StaticResource SrBorder}" BorderThickness="1" CornerRadius="8" Padding="12,8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="You have" FontSize="11.5" Foreground="{StaticResource SrMuted}" />
+                                <TextBlock Text="{x:Bind HeldText}" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="1" Background="{StaticResource SrCardHover}" BorderBrush="{StaticResource SrBorder}" BorderThickness="1" CornerRadius="8" Padding="12,8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Looted" FontSize="11.5" Foreground="{StaticResource SrMuted}" />
+                                <TextBlock Text="{x:Bind LootedText}" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Background="{StaticResource SrCardHover}" BorderBrush="{StaticResource SrBorder}" BorderThickness="1" CornerRadius="8" Padding="12,8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Sells for" FontSize="11.5" Foreground="{StaticResource SrMuted}" />
+                                <TextBlock Text="{x:Bind PriceText}" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="WHERE IT IS" Style="{StaticResource SrSection}" />
+                        <ItemsControl ItemsSource="{x:Bind Locations}" ItemTemplate="{StaticResource ItemLineTemplate}" />
+                        <TextBlock Text="Nobody has one right now." FontSize="12.5" Foreground="{StaticResource SrMuted}" Visibility="{x:Bind NoLocations}" />
+                    </StackPanel>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="DETAILS" Style="{StaticResource SrSection}" />
+                        <ItemsControl ItemsSource="{x:Bind Facts}" ItemTemplate="{StaticResource ItemFactTemplate}" />
+                    </StackPanel>
+                    <StackPanel Spacing="6" Visibility="{x:Bind HasSources}">
+                        <TextBlock Text="WHERE IT COMES FROM" Style="{StaticResource SrSection}" />
+                        <ItemsControl ItemsSource="{x:Bind Sources}" ItemTemplate="{StaticResource ItemLineTemplate}" />
+                    </StackPanel>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="HISTORY" Style="{StaticResource SrSection}" />
+                        <ItemsControl ItemsSource="{x:Bind History}" ItemTemplate="{StaticResource ItemLineTemplate}" />
+                        <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource SrMuted}" Visibility="{x:Bind NoHistory}"
+                                   Text="No changes yet. Loot and count changes show up here after the addon's next save." />
+                    </StackPanel>
+                    <HyperlinkButton Content="Open on Wowhead" NavigateUri="{x:Bind WowheadUri}" Padding="0" Foreground="{StaticResource SrRuby}" />
+                </StackPanel>
+            </DataTemplate>
         </Grid.Resources>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Modifiers="Control" Key="F" Invoked="FindItems_Invoked" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
@@ -156,9 +238,19 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid Padding="18,14" BorderBrush="{StaticResource SrBorder}" BorderThickness="0,0,0,1">
-                            <TextBlock Text="Live feed" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource SrForeground}" />
-                            <TextBlock x:Name="FeedCount" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource SrMuted}" />
+                        <Grid Padding="8,0,18,0" BorderBrush="{StaticResource SrBorder}" BorderThickness="0,0,0,1">
+                            <SelectorBar x:Name="ViewSelector" SelectionChanged="ViewSelector_SelectionChanged">
+                                <SelectorBar.Resources>
+                                    <StaticResource x:Key="SelectorBarItemPillFill" ResourceKey="SrRuby" />
+                                    <StaticResource x:Key="SelectorBarItemForeground" ResourceKey="SrMuted" />
+                                    <StaticResource x:Key="SelectorBarItemForegroundPointerOver" ResourceKey="SrForeground" />
+                                    <StaticResource x:Key="SelectorBarItemForegroundSelected" ResourceKey="SrForeground" />
+                                    <StaticResource x:Key="SelectorBarItemForegroundPressed" ResourceKey="SrMuted" />
+                                </SelectorBar.Resources>
+                                <SelectorBarItem x:Name="FeedTab" Text="Live feed" />
+                                <SelectorBarItem x:Name="ItemsTab" Text="Items" ToolTipService.ToolTip="Search every item your characters have (Ctrl+F)" />
+                            </SelectorBar>
+                            <TextBlock x:Name="FeedCount" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource SrMuted}" />
                         </Grid>
                         <ListView x:Name="FeedList" Grid.Row="1" ItemsSource="{x:Bind Feed}" SelectionMode="None" Padding="6,6"
                                   IsItemClickEnabled="True" ItemClick="FeedList_ItemClick">
@@ -208,6 +300,66 @@
                             <TextBlock TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="{StaticResource SrMuted}"
                                        Text="Install the addon, play a little, then type /spanreed sync in game or log out. Spanreed reads the file the moment WoW writes it." />
                         </StackPanel>
+
+                        <!-- Items: search on the left, the chosen item's details on the right. -->
+                        <Grid x:Name="ItemsView" Grid.Row="1" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MinWidth="230" />
+                                <ColumnDefinition Width="1.25*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid BorderBrush="{StaticResource SrBorder}" BorderThickness="0,0,1,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Padding="14,14,14,6" Spacing="6">
+                                    <TextBox x:Name="ItemSearchBox" PlaceholderText="Search by name, type or item ID" CornerRadius="6"
+                                             TextChanged="ItemSearchBox_TextChanged" KeyDown="ItemSearchBox_KeyDown" />
+                                    <Grid>
+                                        <CheckBox x:Name="HeldOnlyBox" Content="Only items I have" FontSize="12.5" MinWidth="0"
+                                                  Checked="HeldOnlyBox_Changed" Unchecked="HeldOnlyBox_Changed" />
+                                        <TextBlock x:Name="ItemsCount" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource SrMuted}" />
+                                    </Grid>
+                                </StackPanel>
+                                <ListView x:Name="ItemList" Grid.Row="1" ItemsSource="{x:Bind ItemResults}" SelectionMode="Single" Padding="4,0,4,6"
+                                          SelectionChanged="ItemList_SelectionChanged">
+                                    <ListView.Resources>
+                                        <StaticResource x:Key="ListViewItemSelectionIndicatorBrush" ResourceKey="SrRuby" />
+                                        <StaticResource x:Key="ListViewItemSelectionIndicatorPointerOverBrush" ResourceKey="SrRuby" />
+                                        <StaticResource x:Key="ListViewItemSelectionIndicatorPressedBrush" ResourceKey="SrRuby" />
+                                    </ListView.Resources>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="local:ItemRow">
+                                            <Grid ColumnSpacing="12" Padding="2,7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="1">
+                                                    <TextBlock Text="{x:Bind Name}" Foreground="{x:Bind NameBrush}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind Subtitle}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{x:Bind HeldText}" FontFamily="{StaticResource SrMono}" FontSize="12.5"
+                                                           Foreground="{x:Bind HeldBrush}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <TextBlock x:Name="ItemsEmpty" Grid.Row="1" TextWrapping="Wrap" TextAlignment="Center" FontSize="12.5" Foreground="{StaticResource SrMuted}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20" Visibility="Collapsed" />
+                            </Grid>
+                            <ScrollViewer x:Name="ItemDetailScroll" Grid.Column="1" Padding="22,18,22,18">
+                                <Grid>
+                                    <ContentControl x:Name="ItemDetailHost" ContentTemplate="{StaticResource ItemDetailTemplate}"
+                                                    HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch" IsTabStop="False" />
+                                    <StackPanel x:Name="ItemDetailEmpty" Spacing="10" MaxWidth="320" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,60,0,0">
+                                        <FontIcon Glyph="&#xE7B8;" FontSize="26" Foreground="{StaticResource SrRuby}" HorizontalAlignment="Center" />
+                                        <TextBlock TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="{StaticResource SrMuted}"
+                                                   Text="Pick an item to see who has it, where it comes from and how its count changed." />
+                                    </StackPanel>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
                     </Grid>
                 </Border>
             </Grid>

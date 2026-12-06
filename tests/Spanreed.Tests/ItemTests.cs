@@ -19,6 +19,9 @@ internal static class ItemTests
         Searches(check);
         ListsSources(check);
         await PersistsAndBackfillsAsync(check, fixture);
+        check("text: an equip code the client doesn't name reads as words, and counts sign with a real minus",
+            ItemText.EquipSlot("INVTYPE_PROFESSION_TOOL") == "Profession Tool" && ItemText.EquipSlot("INVTYPE_ROBE") == "Chest"
+            && ItemText.Signed(-1200) == "\u22121,200" && ItemText.Signed(3) == "+3" && ItemText.Place("warband") == "Warband bank");
     }
 
     // The fixture is what the Lua test's stubbed game wrote: its bags, bank and gear are set in addon_test.lua.

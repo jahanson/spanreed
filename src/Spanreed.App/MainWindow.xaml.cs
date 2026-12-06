@@ -4,11 +4,14 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Spanreed.Core;
+using Spanreed.Core.Items;
 using Spanreed.Core.Sync;
 using Spanreed.Core.Updates;
 using Spanreed.Core.Wow;
 using Windows.Graphics;
+using Windows.System;
 
 namespace Spanreed.App;
 
@@ -19,6 +22,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueue _ui;
     private readonly DispatcherQueueTimer _clock;
     private readonly DispatcherQueueTimer _updateTimer;
+    private readonly DispatcherQueueTimer _searchTimer;
     private readonly SpanreedPaths _paths = SpanreedPaths.Default();
     private readonly ReleaseFeed _releases = new(new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
     // One update operation at a time: a check and an Install click must not fetch or copy the same files at once.
@@ -31,9 +35,16 @@ public sealed partial class MainWindow : Window
     private DateTimeOffset? _lastSync;
     private int _today;
     private bool _started;
+    // Items view: newer searches and detail loads win over slower older ones.
+    private bool _showingItems;
+    private bool _refreshingItems;
+    private int _searchVersion;
+    private int _detailVersion;
+    private long? _selectedItemId;
 
     public ObservableCollection<FeedRow> Feed { get; } = [];
     public ObservableCollection<InstallItem> Installs { get; } = [];
+    public ObservableCollection<ItemRow> ItemResults { get; } = [];
 
     public MainWindow()
     {
@@ -68,12 +79,18 @@ public sealed partial class MainWindow : Window
         _updateTimer = _ui.CreateTimer();
         _updateTimer.Interval = TimeSpan.FromHours(6);
         _updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
+        _searchTimer = _ui.CreateTimer();
+        _searchTimer.Interval = TimeSpan.FromMilliseconds(180);
+        _searchTimer.IsRepeating = false;
+        _searchTimer.Tick += async (_, _) => await RefreshItemsAsync();
+        ViewSelector.SelectedItem = FeedTab;
 
         Activated += OnFirstActivated;
         Closed += (_, _) =>
         {
             _clock.Stop();
             _updateTimer.Stop();
+            _searchTimer.Stop();
             _engine.Dispose();
         };
     }
@@ -141,15 +158,18 @@ public sealed partial class MainWindow : Window
         RefreshFeed();
         if (result.UploadError is { } error)
             ShowNotice(InfoBarSeverity.Warning, "Upload failed", $"{error}. Events stay in the addon until the endpoint accepts them.");
-        else if (result.NewEvents.Count > 0 || result.CatalogGenerations > 0)
+        else if (result.NewEvents.Count > 0 || result.CatalogGenerations > 0 || result.ItemChanges > 0)
         {
-            var parts = new List<string>(2);
+            var parts = new List<string>(3);
             if (result.NewEvents.Count > 0)
                 parts.Add($"Synced {result.NewEvents.Count} new event{(result.NewEvents.Count == 1 ? "" : "s")} from {result.Account}. Acknowledged through #{result.Ack}.");
             if (result.CatalogGenerations > 0)
                 parts.Add($"Merged {result.CatalogGenerations} catalog session{(result.CatalogGenerations == 1 ? "" : "s")} ({_engine.Catalog.Npcs.Count} NPCs known).");
+            if (result.ItemChanges > 0)
+                parts.Add($"Updated {result.ItemChanges} item{(result.ItemChanges == 1 ? "" : "s")}.");
             StatusDetail.Text = string.Join(" ", parts);
         }
+        if (result.ItemChanges > 0 && _showingItems) _ = RefreshItemsAsync(refreshDetail: true);
         UpdateStats();
     }
 
@@ -206,8 +226,101 @@ public sealed partial class MainWindow : Window
         TodayValue.Text = _today.ToString(System.Globalization.CultureInfo.CurrentCulture);
         CharactersValue.Text = _characters.Count.ToString(System.Globalization.CultureInfo.CurrentCulture);
         LastSyncValue.Text = _lastSync is { } t ? Relative(DateTimeOffset.Now - t) : "Never";
-        FeedCount.Text = _events.Count == 0 ? "" : $"{_events.Count} shown";
-        EmptyState.Visibility = _events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        FeedCount.Text = _showingItems || _events.Count == 0 ? "" : $"{_events.Count} shown";
+        EmptyState.Visibility = !_showingItems && _events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ViewSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        _showingItems = sender.SelectedItem == ItemsTab;
+        ItemsView.Visibility = _showingItems ? Visibility.Visible : Visibility.Collapsed;
+        FeedList.Visibility = _showingItems ? Visibility.Collapsed : Visibility.Visible;
+        UpdateStats();
+        if (_showingItems) _ = RefreshItemsAsync(refreshDetail: true);
+    }
+
+    private void FindItems_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        ViewSelector.SelectedItem = ItemsTab;
+        ItemSearchBox.Focus(FocusState.Keyboard);
+        ItemSearchBox.SelectAll();
+    }
+
+    private void ItemSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _searchTimer.Stop();
+        _searchTimer.Start();
+    }
+
+    private void ItemSearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Down or VirtualKey.Enter && ItemResults.Count > 0)
+        {
+            // Enter or Down moves into the results, on the selected item or else the first.
+            if (ItemList.SelectedIndex < 0) ItemList.SelectedIndex = 0;
+            ItemList.ScrollIntoView(ItemList.SelectedItem);
+            ItemList.UpdateLayout();
+            (ItemList.ContainerFromIndex(ItemList.SelectedIndex) as ListViewItem)?.Focus(FocusState.Keyboard);
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Escape && ItemSearchBox.Text.Length > 0)
+        {
+            ItemSearchBox.Text = "";
+            e.Handled = true;
+        }
+    }
+
+    private void HeldOnlyBox_Changed(object sender, RoutedEventArgs e) => _ = RefreshItemsAsync();
+
+    private async Task RefreshItemsAsync(bool refreshDetail = false)
+    {
+        _searchTimer.Stop();
+        int version = ++_searchVersion;
+        var query = ItemSearchBox.Text.Trim();
+        bool heldOnly = HeldOnlyBox.IsChecked == true;
+        var result = await Task.Run(() => _engine.SearchItemsAsync(query, heldOnly));
+        if (version != _searchVersion) return;
+
+        _refreshingItems = true;
+        try
+        {
+            ItemResults.Clear();
+            foreach (var hit in result.Hits) ItemResults.Add(new ItemRow(hit));
+            if (_selectedItemId is long id && ItemResults.FirstOrDefault(r => r.Id == id) is { } selected)
+                ItemList.SelectedItem = selected;
+        }
+        finally
+        {
+            _refreshingItems = false;
+        }
+
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        ItemsCount.Text = result.Total == 0 ? ""
+            : result.Total > result.Hits.Count ? $"{result.Hits.Count.ToString(culture)} of {result.Total.ToString("N0", culture)}"
+            : result.Total == 1 ? "1 item" : $"{result.Total.ToString("N0", culture)} items";
+        ItemsEmpty.Text = query.Length > 0 ? $"No item matches \u201c{query}\u201d."
+            : heldOnly ? "None of your characters has an item recorded yet."
+            : "No items yet. Update the addon, then /reload or log out in game. Bags, gear and the bank show up after the next save.";
+        ItemsEmpty.Visibility = ItemResults.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (refreshDetail && _selectedItemId is long shown) await ShowItemAsync(shown, scrollToTop: false);
+    }
+
+    private void ItemList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_refreshingItems || ItemList.SelectedItem is not ItemRow row || row.Id == _selectedItemId) return;
+        _selectedItemId = row.Id;
+        _ = ShowItemAsync(row.Id, scrollToTop: true);
+    }
+
+    private async Task ShowItemAsync(long id, bool scrollToTop)
+    {
+        int version = ++_detailVersion;
+        var view = await Task.Run(() => _engine.GetItemAsync(id));
+        if (version != _detailVersion) return;
+        ItemDetailHost.Content = view is null ? null : new ItemDetailModel(view);
+        ItemDetailEmpty.Visibility = view is null ? Visibility.Visible : Visibility.Collapsed;
+        if (scrollToTop) ItemDetailScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
 
     private static string Relative(TimeSpan age) => age.TotalSeconds < 45 ? "Just now"
