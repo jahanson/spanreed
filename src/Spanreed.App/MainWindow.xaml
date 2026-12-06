@@ -168,66 +168,37 @@
                                 </TransitionCollection>
                             </ListView.ItemContainerTransitions>
                             <ListView.ItemTemplate>
-                                <!-- One event, or a run of one kind collapsed into a summary that expands to every line.
-                                     The last column holds the run's chevron and stays on every row so the times line up. -->
+                                <!-- Expanded events are ordinary list items, with the rail in the summary icon's column.
+                                     Every row reserves the chevron column so its time stays aligned. -->
                                 <DataTemplate x:DataType="local:FeedRow">
-                                    <StackPanel Padding="6,9">
-                                        <Grid ColumnSpacing="14">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="32" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="12" />
-                                            </Grid.ColumnDefinitions>
-                                            <Border Width="32" Height="32" CornerRadius="8" Background="{StaticResource SrCardHover}" BorderBrush="{StaticResource SrBorder}" BorderThickness="1">
-                                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{x:Bind GlyphBrush}" />
-                                            </Border>
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="14" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
-                                                <!-- Left-aligned, so the tail follows the detail; when the row is narrow the detail shortens and the tail stays. -->
-                                                <Grid HorizontalAlignment="Left">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{x:Bind Detail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Grid.Column="1" Text="{x:Bind DetailTail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" />
-                                                </Grid>
-                                            </StackPanel>
-                                            <TextBlock Grid.Column="2" Text="{x:Bind TimeText, Mode=OneWay}" FontFamily="{StaticResource SrMono}" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
-                                            <FontIcon Grid.Column="3" Glyph="{x:Bind ChevronGlyph, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}"
-                                                      VerticalAlignment="Center" Visibility="{x:Bind IsGroup}" />
-                                        </Grid>
-                                        <!-- The rail sits under the icon; the lines start where the summary's text does. -->
-                                        <Border Margin="15,8,0,0" Padding="30,0,0,0" BorderBrush="{StaticResource SrBorder}" BorderThickness="1,0,0,0"
-                                                Visibility="{x:Bind IsExpanded, Mode=OneWay}">
-                                            <ItemsControl ItemsSource="{x:Bind Lines}" IsTabStop="False">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="local:FeedItem">
-                                                        <Grid ColumnSpacing="14" Padding="0,5">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="12" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <StackPanel VerticalAlignment="Center" Spacing="1">
-                                                                <TextBlock Text="{x:Bind Title}" FontSize="13" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
-                                                                <Grid HorizontalAlignment="Left">
-                                                                    <Grid.ColumnDefinitions>
-                                                                        <ColumnDefinition Width="*" />
-                                                                        <ColumnDefinition Width="Auto" />
-                                                                    </Grid.ColumnDefinitions>
-                                                                    <TextBlock Text="{x:Bind Detail}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
-                                                                    <TextBlock Grid.Column="1" Text="{x:Bind DetailTail}" FontSize="12" Foreground="{StaticResource SrMuted}" />
-                                                                </Grid>
-                                                            </StackPanel>
-                                                            <TextBlock Grid.Column="1" Text="{x:Bind TimeText}" FontFamily="{StaticResource SrMono}" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
+                                    <Grid ColumnSpacing="14" Padding="6,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="32" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="12" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="32" Height="32" CornerRadius="8" Background="{StaticResource SrCardHover}" BorderBrush="{StaticResource SrBorder}" BorderThickness="1"
+                                                Visibility="{x:Bind ShowIcon, Mode=OneWay}">
+                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{x:Bind GlyphBrush}" />
                                         </Border>
-                                    </StackPanel>
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{StaticResource SrBorder}" Visibility="{x:Bind ShowRail, Mode=OneWay}" />
+                                        <StackPanel Grid.Column="1" Margin="{x:Bind TextMargin, Mode=OneWay}" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="{x:Bind TitleSize, Mode=OneWay}" Foreground="{StaticResource SrForeground}" TextTrimming="CharacterEllipsis" />
+                                            <!-- The detail shortens first so the count and character stay visible. -->
+                                            <Grid HorizontalAlignment="Left">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{x:Bind Detail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind DetailTail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}" />
+                                            </Grid>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{x:Bind TimeText, Mode=OneWay}" FontFamily="{StaticResource SrMono}" FontSize="12" Foreground="{StaticResource SrMuted}" VerticalAlignment="Center" />
+                                        <FontIcon Grid.Column="3" Glyph="{x:Bind ChevronGlyph, Mode=OneWay}" FontSize="12" Foreground="{StaticResource SrMuted}"
+                                                  VerticalAlignment="Center" Visibility="{x:Bind IsGroup}" />
+                                    </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>

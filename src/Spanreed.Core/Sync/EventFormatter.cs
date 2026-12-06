@@ -88,22 +88,26 @@ public static class EventFormatter
     // Item totals across the run, largest first; ties keep the order they were first looted.
     private static (string List, string More) Tally(IReadOnlyList<SpanreedEvent> newestFirst)
     {
-        var totals = new List<(string Name, long Count)>();
-        var index = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (int i = newestFirst.Count - 1; i >= 0; i--)
+        var items = newestFirst.Reverse().GroupBy(e =>
         {
-            var e = newestFirst[i];
-            string name = e.Text("name") ?? $"item {e.Number("item")}";
-            long add = e.Number("count") is long c and > 0 ? c : 1;
-            if (index.TryGetValue(name, out int at)) totals[at] = (name, totals[at].Count + add);
-            else
-            {
-                index[name] = totals.Count;
-                totals.Add((name, add));
-            }
-        }
-        var ranked = totals.Select((t, order) => (t.Name, t.Count, order)).OrderByDescending(t => t.Count).ThenBy(t => t.order)
-            .Select(t => t.Count > 1 ? string.Create(CultureInfo.InvariantCulture, $"{t.Name} x{t.Count}") : t.Name);
+            long? id = e.Number("item");
+            return (Id: id, LegacyName: id is null ? e.Text("name") : null);
+        });
+        var totals = items.Select(item =>
+        {
+            string name = item.Select(e => e.Text("name")).FirstOrDefault(n => !string.IsNullOrEmpty(n))
+                ?? $"item {item.Key.Id}";
+            long count = item.Sum(e => e.Number("count") is long c and > 0 ? c : 1);
+            return (item.Key.Id, Name: name, Count: count);
+        }).ToList();
+        var sharedNames = totals.GroupBy(t => t.Name, StringComparer.Ordinal).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        var ranked = totals.OrderByDescending(t => t.Count).Select(t =>
+        {
+            string label = t.Id is long id && sharedNames.Contains(t.Name)
+                ? string.Create(CultureInfo.InvariantCulture, $"{t.Name} (#{id})") : t.Name;
+            return t.Count > 1 ? string.Create(CultureInfo.InvariantCulture, $"{label} x{t.Count}") : label;
+        });
         return Capped(ranked.ToList());
     }
 

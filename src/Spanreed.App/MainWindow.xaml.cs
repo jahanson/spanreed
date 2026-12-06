@@ -155,12 +155,12 @@ public sealed partial class MainWindow : Window
 
     private void AddEvent(SpanreedEvent e, bool countToday)
     {
-        if (!_keys.Add(FeedItem.KeyOf(e))) return;
+        if (!_keys.Add(FeedGrouping.KeyOf(e))) return;
         _events.Insert(0, e);
         if (_events.Count > FeedLimit)
         {
             _runKeys.OnEvicted(_events[^1], _events[^2]);
-            _keys.Remove(FeedItem.KeyOf(_events[^1]));
+            _keys.Remove(FeedGrouping.KeyOf(_events[^1]));
             _events.RemoveAt(_events.Count - 1);
         }
         if (e.Character.Length > 0) _characters.Add(e.Character);
@@ -169,17 +169,36 @@ public sealed partial class MainWindow : Window
 
     // Display-only: a run of more than five same-kind events shows as one row. The run keeps its key, and so
     // its row and expanded state, while new events join it at the top and the feed limit trims its oldest.
-    private void RefreshFeed()
-    {
-        var ranges = FeedGrouping.Group(_events);
-        var keys = _runKeys.Assign(_events, ranges);
-        var rows = ranges.Select((r, i) => (Key: keys[i], Events: _events.GetRange(r.Start, r.Count).ToArray())).ToList();
-        FeedRows.Reconcile(Feed, rows, row => row.Key, row => row.Key, row => new FeedRow(row.Key, row.Events), (row, d) => row.Update(d.Events));
-    }
+    private void RefreshFeed() => FeedRows.Refresh(Feed, _events, _runKeys);
 
     private void FeedList_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is FeedRow row) row.Toggle();
+        if (e.ClickedItem is not FeedRow row) return;
+        var header = row.Parent ?? row;
+        if (!header.IsGroup) return;
+        header.Toggle();
+        RefreshFeed();
+        // The ListView finishes handling the invocation and moves focus when it loses the child.
+        // Restore focus afterward, once the summary has a container in the collapsed layout.
+        if (row.Parent is not null)
+            _ui.TryEnqueue(DispatcherQueuePriority.Low, () => FocusCollapsedRun(header));
+    }
+
+    private void FocusCollapsedRun(FeedRow header)
+    {
+        if (header.IsExpanded || !Feed.Contains(header)) return;
+        FeedList.UpdateLayout();
+        FeedList.ScrollIntoView(header);
+        FeedList.UpdateLayout();
+        if (!FocusHeader()) FeedList.LayoutUpdated += OnLayoutUpdated;
+
+        bool FocusHeader() => FeedList.ContainerFromItem(header) is ListViewItem item && item.Focus(FocusState.Programmatic);
+
+        void OnLayoutUpdated(object? sender, object e)
+        {
+            if (header.IsExpanded || !Feed.Contains(header) || FocusHeader())
+                FeedList.LayoutUpdated -= OnLayoutUpdated;
+        }
     }
 
     private void UpdateStats()

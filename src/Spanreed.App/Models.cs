@@ -9,69 +9,34 @@ using Spanreed.Core.Wow;
 
 namespace Spanreed.App;
 
-/// <summary>One event as a line: a single feed row, or one line of an expanded run.</summary>
-public sealed class FeedItem
-{
-    public FeedItem(SpanreedEvent e)
-    {
-        var text = EventFormatter.Describe(e);
-        Title = text.Title;
-        Glyph = text.Glyph;
-        Detail = text.Detail;
-        DetailTail = Tail(text, e.Character);
-        TimeText = Clock(e.Time);
-        Key = KeyOf(e);
-        GlyphBrush = BrushFor(e.Kind);
-    }
-
-    public string Key { get; }
-    public string Title { get; }
-    public string Detail { get; }
-    public string DetailTail { get; }
-    public string TimeText { get; }
-    public string Glyph { get; }
-    public Brush GlyphBrush { get; }
-
-    public static string KeyOf(SpanreedEvent e) => FeedGrouping.KeyOf(e);
-
-    internal static string Clock(DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
-
-    // What follows the detail and must stay visible: a capped list's "2 more", then the character. The detail
-    // itself shortens first when the row is narrow.
-    internal static string Tail(EventText text, string character)
-    {
-        string more = text.More.Length > 0 ? $" · {text.More}" : "";
-        if (character.Length == 0) return more;
-        return text.Detail.Length > 0 || more.Length > 0 ? $"{more}  ·  {character}" : character;
-    }
-
-    internal static Brush BrushFor(string kind) => (Brush)Application.Current.Resources[kind switch
-    {
-        "death" => "SrRuby",
-        "money" or "level" or "quest_done" => "SrGood",
-        "loot" => "SrWarn",
-        _ => "SrMuted",
-    }];
-}
-
 /// <summary>
-/// A live-feed row: one event, or a collapsed run of same-kind events (<see cref="FeedGrouping"/>) that
-/// expands to every line. Grouping is display-only; the journal keeps each event.
+/// One focusable list item: a single event, a run summary, or an event under an expanded summary.
 /// </summary>
 public sealed class FeedRow : INotifyPropertyChanged
 {
     private SpanreedEvent[] _events = [];
 
-    public FeedRow(string key, SpanreedEvent[] newestFirst)
+    public FeedRow(string key, SpanreedEvent[] newestFirst, FeedRow? parent = null)
     {
         Key = key;
         IsGroup = newestFirst.Length > 1;
         Glyph = EventFormatter.Describe(newestFirst[0]).Glyph;
-        GlyphBrush = FeedItem.BrushFor(newestFirst[0].Kind);
-        Update(newestFirst);
+        GlyphBrush = (Brush)Application.Current.Resources[newestFirst[0].Kind switch
+        {
+            "death" => "SrRuby",
+            "money" or "level" or "quest_done" => "SrGood",
+            "loot" => "SrWarn",
+            _ => "SrMuted",
+        }];
+        Update(newestFirst, parent);
     }
 
     public string Key { get; }
+    public FeedRow? Parent { get; private set; }
+    public bool ShowIcon => Parent is null;
+    public bool ShowRail => Parent is not null;
+    public double TitleSize => Parent is null ? 14 : 13;
+    public Thickness TextMargin => Parent is null ? new Thickness(0, 9, 0, 9) : new Thickness(0, 5, 0, 5);
     public bool IsGroup { get; }
     public string Glyph { get; }
     public Brush GlyphBrush { get; }
@@ -79,7 +44,6 @@ public sealed class FeedRow : INotifyPropertyChanged
     public string Detail { get; private set => Set(ref field, value); } = "";
     public string DetailTail { get; private set => Set(ref field, value); } = "";
     public string TimeText { get; private set => Set(ref field, value); } = "";
-    public ObservableCollection<FeedItem> Lines { get; } = [];
 
     public bool IsExpanded
     {
@@ -94,40 +58,40 @@ public sealed class FeedRow : INotifyPropertyChanged
     public string ChevronGlyph => IsExpanded ? "\uE70E" : "\uE70D";
 
     /// <summary>Takes the row's events again, newest first; a run grows at the top as new events arrive.</summary>
-    public void Update(SpanreedEvent[] newestFirst)
+    public void Update(SpanreedEvent[] newestFirst, FeedRow? parent)
     {
+        if (Parent != parent)
+        {
+            Parent = parent;
+            // The icon, rail, title size and margins all follow the event's place in the list.
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+        }
         if (_events.Length == newestFirst.Length && _events.Length > 0
             && ReferenceEquals(_events[0], newestFirst[0]) && ReferenceEquals(_events[^1], newestFirst[^1])) return;
         _events = newestFirst;
         var newest = newestFirst[0];
-        if (IsGroup)
-        {
-            var text = EventFormatter.DescribeRun(newestFirst);
-            Title = text.Title;
-            Detail = text.Detail;
-            DetailTail = FeedItem.Tail(text, newest.Character);
-            TimeText = $"{FeedItem.Clock(newestFirst[^1].Time)}–{FeedItem.Clock(newest.Time)}";
-            if (IsExpanded) SyncLines();
-        }
-        else
-        {
-            var line = new FeedItem(newest);
-            Title = line.Title;
-            Detail = line.Detail;
-            DetailTail = line.DetailTail;
-            TimeText = line.TimeText;
-        }
+        var text = IsGroup ? EventFormatter.DescribeRun(newestFirst) : EventFormatter.Describe(newest);
+        Title = text.Title;
+        Detail = text.Detail;
+        DetailTail = Tail(text, newest.Character);
+        TimeText = IsGroup ? $"{Clock(newestFirst[^1].Time)}–{Clock(newest.Time)}" : Clock(newest.Time);
     }
 
     public void Toggle()
     {
         if (!IsGroup) return;
         IsExpanded = !IsExpanded;
-        if (IsExpanded) SyncLines();
-        else Lines.Clear();
     }
 
-    private void SyncLines() => FeedRows.Reconcile(Lines, _events, FeedItem.KeyOf, line => line.Key, e => new FeedItem(e), static (_, _) => { });
+    private static string Clock(DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
+
+    // The capped list's "2 more" and the character stay visible as the detail shortens.
+    private static string Tail(EventText text, string character)
+    {
+        string more = text.More.Length > 0 ? $" · {text.More}" : "";
+        if (character.Length == 0) return more;
+        return text.Detail.Length > 0 || more.Length > 0 ? $"{more}  ·  {character}" : character;
+    }
 
     // Screen readers read a list item's ToString().
     public override string ToString() => IsGroup
@@ -148,30 +112,47 @@ public sealed class FeedRow : INotifyPropertyChanged
 internal static class FeedRows
 {
     /// <summary>
-    /// Makes <paramref name="rows"/> match <paramref name="desired"/> by key, keeping the row objects (and an
-    /// expanded run's state) that are still wanted, so the list animates only what changed.
+    /// A summary keeps its run key. An event keeps its own row even when its run shrinks to individual events.
+    /// Children share the outer ListView's keyboard navigation and virtualization with their summaries.
     /// </summary>
-    public static void Reconcile<TRow, TSource>(ObservableCollection<TRow> rows, IReadOnlyList<TSource> desired,
-        Func<TSource, string> keyOf, Func<TRow, string> rowKey, Func<TSource, TRow> create, Action<TRow, TSource> update)
+    public static void Refresh(ObservableCollection<FeedRow> rows, List<SpanreedEvent> newestFirst, FeedRunKeys runKeys)
     {
-        var present = new HashSet<string>(rows.Select(rowKey), StringComparer.Ordinal);
-        for (int i = 0; i < desired.Count; i++)
+        var ranges = FeedGrouping.Group(newestFirst);
+        var keys = runKeys.Assign(newestFirst, ranges);
+        var present = rows.ToDictionary(row => (row.IsGroup, row.Key));
+        int index = 0;
+        for (int i = 0; i < ranges.Count; i++)
         {
-            string key = keyOf(desired[i]);
-            if (!present.Contains(key))
+            var range = ranges[i];
+            SpanreedEvent[] events = newestFirst.GetRange(range.Start, range.Count).ToArray();
+            var header = Place(keys[i], events, null);
+            if (header.IsExpanded)
             {
-                rows.Insert(i, create(desired[i]));
-                continue;
+                foreach (var e in events) Place(FeedGrouping.KeyOf(e), [e], header);
             }
-            // Rows ahead of the match are no longer wanted here; one that is wanted later is created again.
-            while (!string.Equals(rowKey(rows[i]), key, StringComparison.Ordinal))
-            {
-                present.Remove(rowKey(rows[i]));
-                rows.RemoveAt(i);
-            }
-            update(rows[i], desired[i]);
         }
-        while (rows.Count > desired.Count) rows.RemoveAt(rows.Count - 1);
+        while (rows.Count > index) rows.RemoveAt(rows.Count - 1);
+
+        FeedRow Place(string key, SpanreedEvent[] events, FeedRow? parent)
+        {
+            if (present.TryGetValue((events.Length > 1, key), out var row))
+            {
+                // Retained events stay in order. Drop obsolete rows before the next match.
+                while (rows[index] != row)
+                {
+                    present.Remove((rows[index].IsGroup, rows[index].Key));
+                    rows.RemoveAt(index);
+                }
+                row.Update(events, parent);
+            }
+            else
+            {
+                row = new FeedRow(key, events, parent);
+                rows.Insert(index, row);
+            }
+            index++;
+            return row;
+        }
     }
 }
 

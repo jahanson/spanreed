@@ -156,6 +156,16 @@ string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures"
     Check("feed: a loot run totals each item, largest first, and counts the rest",
         EventFormatter.DescribeRun(loots) is { Title: "Looted 7 times", Detail: "Linen Cloth x6 · Copper Ore x3 · Malachite", More: "1 more" });
 
+    // The two class-specific dolls have the same link text. Each ID also appears once without a name.
+    var dollLoot = NewestFirst(Ev(1, "loot", ", [\"item\"] = 19813")
+        + Ev(2, "loot", ", [\"item\"] = 19814, [\"name\"] = \"Punctured Voodoo Doll\", [\"count\"] = 2")
+        + Ev(3, "loot", ", [\"item\"] = 2589, [\"name\"] = \"Linen Cloth\", [\"count\"] = 2")
+        + Ev(4, "loot", ", [\"item\"] = 19813, [\"name\"] = \"Punctured Voodoo Doll\", [\"count\"] = 2")
+        + Ev(5, "loot", ", [\"item\"] = 19814")
+        + Ev(6, "loot", ", [\"item\"] = 2589, [\"count\"] = 2"));
+    Check("feed: loot totals follow item IDs across missing names and distinguish identically named loot",
+        EventFormatter.DescribeRun(dollLoot) is { Detail: "Linen Cloth x4 · Punctured Voodoo Doll (#19813) x3 · Punctured Voodoo Doll (#19814) x3", More: "" });
+
     var reloadRun = NewestFirst(string.Concat(Enumerable.Range(1, 6).Select(i =>
         Ev(i, "reload", $"{(i % 3 == 0 ? ", [\"sync\"] = true" : "")}, [\"zone\"] = \"Stranglethorn Vale\", [\"money\"] = 88771"))));
     Check("feed: a reload run says how many came from /spanreed sync",
