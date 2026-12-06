@@ -41,7 +41,13 @@ public static class EventFormatter
         return new(title, missing.Count == 0 ? "Missing: none" : "Missing: " + string.Join(", ", missing), "");
     }
 
-    private static string Quest(SpanreedEvent e) => e.Text("title") ?? $"quest {e.Number("quest")}";
+    private static string Quest(SpanreedEvent e)
+    {
+        string? title = e.Text("title");
+        if (e.Number("quest") is long id and > 0)
+            return string.IsNullOrWhiteSpace(title) ? $"quest {id}" : $"{title} (#{id})";
+        return string.IsNullOrWhiteSpace(title) ? "quest" : title;
+    }
 
     public static string Money(long? copper)
     {

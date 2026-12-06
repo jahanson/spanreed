@@ -7,6 +7,11 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+### Changed
+
+- Accepted and turned-in quests now show the quest ID beside the title in the live feed, including for
+  previously recorded events that contain an ID.
+
 ## [0.2.3] - 2026-12-05
 
 ### Changed
