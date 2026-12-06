@@ -8,11 +8,22 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-05
+
 ### Changed
 
 - `/spanreed sync` records one `reload` event with `sync = true`. `/reload`, direct calls to
   `C_UI.Reload()`, and reloads from the Settings panel record a plain `reload`. If the game rejects a sync
   and play continues, the next reload or logout keeps its own event. A fresh login is always recorded.
+
+### Verification
+
+- The Lua 5.1 addon test passed in CI, against a stubbed game API whose `ReloadUI` calls `C_UI.Reload` as
+  Forever's does. It covers `/spanreed sync`, `/reload`, direct `C_UI.Reload()` calls, the Settings
+  panel's reload, rejected and silently blocked syncs, a reload that never happened, and logouts after
+  reloads. Against the 0.2.1 addon, 7 of these checks fail.
+- Not yet run in the real game: that the hooks fire before `PLAYER_LOGOUT` there is inferred from
+  Forever's UI source.
 
 ## [0.2.1] - 2026-12-05
 

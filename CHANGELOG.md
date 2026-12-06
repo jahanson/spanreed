@@ -7,11 +7,20 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-05
+
 ### Added
 
 - The feed shows `/spanreed sync` as "Synced" and reloads from `/reload`, the Settings panel, or
   `C_UI.Reload()` as "Reloaded the UI", with the zone and gold. Reloads recorded by earlier addons
   still appear as a logout and login.
+
+### Verification
+
+- CI passed on Ubuntu and Windows, CodeQL found no new alerts, and the Codex and Copilot reviews had no
+  findings. A C# test renders a synced reload as "Synced" with zone and gold (Stranglethorn Vale, 8g 87s
+  71c) and a plain one as "Reloaded the UI".
+- The new feed text has not been seen with real game events yet.
 
 ## [0.2.1] - 2026-12-05
 
