@@ -7,11 +7,21 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-05
+
 ### Fixed
 
 - The feed and the character count showed "Name-" for WoW Forever characters, because addon 0.2.0 and
   earlier added a hyphen for a realm that Forever doesn't have. A trailing hyphen is now dropped when
   events are read; the journal keeps what the addon wrote.
+
+### Verification
+
+- CI passed on Ubuntu and Windows, CodeQL found no new alerts, and the Codex and Copilot reviews had no
+  findings. New C# tests read a SavedVariables event and a journal line recorded as "Veriwind-" back as
+  "Veriwind" with the raw value kept; both fail against the 0.2.0 readers.
+- Not yet run on Windows against a real journal. This is the first release the 0.2.0 updater can install
+  by itself, so it is also the updater's first real run.
 
 ## [0.2.0] - 2026-12-05
 
