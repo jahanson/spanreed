@@ -7,6 +7,8 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-06
+
 ### Changed
 
 - The live feed collapses a run of more than five events of one kind for one character into a single
@@ -16,6 +18,17 @@ must state what was actually verified.
   every event.
 - Accepted and turned-in quests now show the quest ID beside the title in the live feed, including for
   previously recorded events that contain an ID.
+
+### Verification
+
+- CI passed on Ubuntu and Windows (C# tests, Lua addon test, format check, self-contained publish).
+- The C# harness covers run grouping (a run of 5 stays separate, 6 collapse, a different character or
+  addon source breaks a run), the gold, loot and reload summaries, run keys across the 500-event limit,
+  and quest IDs.
+- The grouped feed was checked on screen on Windows with a demo journal before the final change that lists
+  an expanded run's events as their own rows: collapsed and expanded runs, toggling, and default and minimum
+  window width. That final layout was not rechecked on screen.
+- This release changes only the app; the addon stays at 0.2.2.
 
 ## [0.2.3] - 2026-12-05
 
