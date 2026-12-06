@@ -29,8 +29,8 @@ must state what was actually verified.
 - The Windows UI test in `tests/app/Test-ItemSearch.ps1` checks that search stays open when the database
   is locked and that Retry recovers the same query after a blocked journal replay. It also covers keyboard
   navigation, live vendor and scan-time updates, and a 1,000-item result count at minimum window width.
-- Rare and epic item names use the game's hues, lightened to at least 4.5:1 contrast on the card and on a
-  selected row.
+- The Windows UI test checks that rare and epic names retain at least 4.5:1 contrast against their
+  rendered row backgrounds. On selected rows, rare measured 4.77:1 and epic measured 4.78:1.
 - Checked on screen on Windows with a demo game folder and two saves of demo data: the item list and
   search, ID and no-match searches, the held-only filter, the details with history and sources after a live
   save, an item without details, quality colors, keyboard focus from the search box, and the minimum

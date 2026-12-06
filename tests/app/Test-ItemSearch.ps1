@@ -7,7 +7,18 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+# UI Automation reports physical screen coordinates, including on scaled monitors.
+if (-not ('ItemTestDpi' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ItemTestDpi {
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+}
+'@
+}
 
 function Wait-ForValue {
     param([string] $Description, [scriptblock] $Read)
@@ -27,9 +38,9 @@ function Wait-ForValue {
 }
 
 function Find-Element {
-    param([Windows.Automation.AutomationProperty] $Property, [string] $Value)
+    param([Windows.Automation.AutomationProperty] $Property, [string] $Value, $Within = $window)
     $condition = [Windows.Automation.PropertyCondition]::new($Property, $Value)
-    $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    $Within.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
 function Write-DemoSave {
@@ -40,7 +51,7 @@ function Write-DemoSave {
     $data = @"
 SpanreedDB = {
     ["id"] = "search-ui",
-    ["items"] = { [40] = { ["name"] = "Amber", ["full"] = true }, [42] = { ["name"] = "Jade", ["full"] = true }, $($extraItems -join ' ') },
+    ["items"] = { [40] = { ["name"] = "Amber", ["quality"] = 3, ["full"] = true }, [42] = { ["name"] = "Jade", ["quality"] = 4, ["full"] = true }, $($extraItems -join ' ') },
     ["inventory"] = { ["Rin"] = { ["bags"] = { ["t"] = $BagTime, ["items"] = { [40] = 1, [42] = 2 } } } },
     ["catalog"] = { ["v"] = 1, ["gens"] = { $Catalog } },
 }
@@ -50,17 +61,56 @@ SpanreedDB = {
 
 function Test-SearchNavigation {
     param([string] $Text, [string] $Key)
+    $null = $shell.AppActivate($process.Id)
     $search.SetFocus()
-    $shell.SendKeys('^a')
+    $null = Wait-ForValue 'keyboard focus in Items search' { $search.Current.HasKeyboardFocus }
     [Windows.Forms.Clipboard]::SetText($Text)
     # Paste and navigate in one keyboard sequence, before the 180 ms debounce fires.
-    $shell.SendKeys("^v{$Key}")
+    $shell.SendKeys("^a^v{$Key}")
     $null = Wait-ForValue "focus on the $Text result after $Key" {
         $focused = [Windows.Automation.AutomationElement]::FocusedElement
         $focused.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem -and
         $focused.Current.Name -like "$Text,*" -and
         $focused.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
     }
+}
+
+function Get-RelativeLuminance {
+    param([Drawing.Color] $Color)
+    $red, $green, $blue = foreach ($byte in $Color.R, $Color.G, $Color.B) {
+        $s = $byte / 255.0
+        if ($s -le 0.04045) { $s / 12.92 }
+        else { [Math]::Pow(($s + 0.055) / 1.055, 2.4) }
+    }
+    0.2126 * $red + 0.7152 * $green + 0.0722 * $blue
+}
+
+function Test-ItemContrast {
+    param([string] $ItemName)
+    $label = Find-Element -Property $name -Value $ItemName -Within (Find-Element $id 'ItemList')
+    $text = $label.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
+    $foreground = [Drawing.ColorTranslator]::FromWin32($text.GetAttributeValue([Windows.Automation.TextPattern]::ForegroundColorAttribute))
+
+    # TextPattern does not expose the composited row background. Sample the empty right end of the
+    # short fixture name's TextBlock once the selection animation has settled.
+    Start-Sleep -Milliseconds 350
+    $dpi = [ItemTestDpi]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
+    $pixel = [Drawing.Bitmap]::new(1, 1)
+    $graphics = [Drawing.Graphics]::FromImage($pixel)
+    try {
+        $bounds = $label.Current.BoundingRectangle
+        $graphics.CopyFromScreen([int]($bounds.Right - 5), [int]($bounds.Top + $bounds.Height / 2), 0, 0, $pixel.Size)
+        $background = $pixel.GetPixel(0, 0)
+    }
+    finally {
+        $graphics.Dispose()
+        $pixel.Dispose()
+        $null = [ItemTestDpi]::SetThreadDpiAwarenessContext($dpi)
+    }
+    $front = Get-RelativeLuminance $foreground
+    $back = Get-RelativeLuminance $background
+    $ratio = ([Math]::Max($front, $back) + 0.05) / ([Math]::Min($front, $back) + 0.05)
+    if ($ratio -lt 4.5) { throw "$ItemName has $($ratio.ToString('F2')):1 text contrast on its row. Expected at least 4.5:1." }
 }
 
 $app = Get-Item -LiteralPath $AppPath
@@ -128,8 +178,12 @@ try {
     $inputValue.SetValue('')
     Write-DemoSave $firstScan.ToUnixTimeSeconds() ''
     $null = Wait-ForValue 'both demo items' { Find-Element $name '2 items, recent first' }
+    Test-ItemContrast 'Amber'
+    Test-ItemContrast 'Jade'
     Test-SearchNavigation 'Jade' 'ENTER'
+    Test-ItemContrast 'Jade'
     Test-SearchNavigation 'Amber' 'DOWN'
+    Test-ItemContrast 'Amber'
 
     # Learn a seller without changing any item. The selected item must gain a source without reselecting it.
     $catalog = '{ ["npc"] = { [12] = { ["name"] = "Demo Seller" } }, ["vendor"] = { [12] = { ["items"] = { [40] = { ["price"] = 7 } } } } }'
@@ -153,7 +207,7 @@ try {
     if ($countBounds.IsEmpty -or $filterBounds.IsEmpty -or $countBounds.IntersectsWith($filterBounds)) {
         throw "Result count ($countBounds) and held-only filter ($filterBounds) must be visible and separate."
     }
-    Write-Output 'Passed immediate Enter and Down, catalog-only refresh, unchanged inventory refresh, and minimum-width result count.'
+    Write-Output 'Passed item color contrast, immediate Enter and Down, catalog-only refresh, unchanged inventory refresh, and minimum-width result count.'
 }
 finally {
     if ($itemsLock) { $itemsLock.Dispose() }
