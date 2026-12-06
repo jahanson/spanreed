@@ -117,6 +117,41 @@ local function nextFrame()
 end
 function print() end
 SlashCmdList = {}
+-- Bags, worn gear, the bank and item details, in the mainline shapes WoW Forever has: ContainerItemInfo tables
+-- from C_Container, the tabbed bank from C_Bank (character tabs are bags 6-14, warband tabs 15-23), and
+-- C_Item.GetItemInfo's positional returns. Silk Cloth starts outside the game's item cache.
+Enum = { BankType = { Character = 0, Guild = 1, Account = 2 } }
+local function slotItem(id, name, count, quality) return { itemID = id, itemName = name, stackCount = count, quality = quality, iconFileID = 100 + id } end
+local containers = {
+  [0] = { size = 16, [1] = slotItem(2589, "Linen Cloth", 12, 1), [3] = slotItem(2589, "Linen Cloth", 8, 1), [4] = slotItem(6948, "Hearthstone", 1, 1) },
+  [1] = { size = 6, [2] = slotItem(4306, "Silk Cloth", 5, 1) },
+  [6] = { size = 28, [1] = slotItem(2770, "Copper Ore", 20, 1), [2] = slotItem(2589, "Linen Cloth", 20, 1) },
+  [15] = { size = 28, [1] = slotItem(2592, "Wool Cloth", 10, 1) },
+}
+C_Container = {
+  GetContainerNumSlots = function(bag) return containers[bag] and containers[bag].size or 0 end,
+  GetContainerItemInfo = function(bag, slot) return containers[bag] and containers[bag][slot] end,
+  ContainerIDToInventoryID = function(bag) assert(bag >= 1 and bag <= 5, "not an equippable bag"); return 30 + bag end,
+}
+local worn = { [5] = 2580, [16] = 2489, [31] = 4245 } -- chest, main hand, and a bag in the first bag slot
+function GetInventoryItemID(unit, slot) assert(unit == "player"); return worn[slot] end
+local cachedItems = {
+  [2589] = { "Linen Cloth", "link", 1, 5, 0, "Tradeskill", "Cloth", 200, "", 132889, 13, 7, 5, 0 },
+  [2580] = { "Reinforced Linen Cape", "link", 2, 12, 7, "Armor", "Cloth", 1, "INVTYPE_CHEST", 133770, 175, 4, 1, 2 },
+}
+local itemRequests = {}
+C_Item = {
+  GetItemInfo = function(id) local i = cachedItems[id]; if i then return unpack(i) end end,
+  RequestLoadItemDataByID = function(id) itemRequests[#itemRequests + 1] = id end,
+}
+local bankTypesViewable = { [0] = true, [2] = true }
+C_Bank = {
+  CanViewBank = function(bankType) return bankTypesViewable[bankType] == true end,
+  FetchPurchasedBankTabData = function(bankType)
+    if bankType == Enum.BankType.Character then return { { ID = 6, name = "Tab 1" }, { ID = 7, name = "Tab 2" } } end
+    if bankType == Enum.BankType.Account then return { { ID = 15, name = "Warband 1" } } end
+  end,
+}
 
 local function load()
   frames = {}
@@ -146,6 +181,45 @@ fire(f, "PLAYER_MONEY")
 fire(f, "CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:2589::::::::42:::::::|h[Linen Cloth]|h|rx2.", "Veriwind-Horizon")
 fire(f, "CHAT_MSG_LOOT", "Anna receives loot: |cffffffff|Hitem:2589::::::::42:::::::|h[Linen Cloth]|h|r.", "Ixchel-Horizon")
 fire(f, "QUEST_ACCEPTED", 5, 783)
+
+-- Inventory: bags at login, then the bank while it is open, then a bag change after it closes.
+fire(f, "BAG_UPDATE_DELAYED")
+local inv = SpanreedDB.inventory and SpanreedDB.inventory["Veriwind-Horizon"]
+check("bags: stacks of one item add up across slots", inv and inv.bags.items[2589] == 20 and inv.bags.items[6948] == 1
+  and inv.bags.items[4306] == 5)
+check("equipped: worn gear and the bag in a bag slot", inv and inv.equipped.items[2580] == 1 and inv.equipped.items[2489] == 1
+  and inv.equipped.items[4245] == 1)
+check("bank: nothing is read before the bank opens", inv and inv.bank == nil and SpanreedDB.warband == nil)
+local linen = SpanreedDB.items[2589]
+check("items: cached details from C_Item.GetItemInfo", linen and linen.full and linen.name == "Linen Cloth" and linen.quality == 1
+  and linen.level == 5 and linen.type == "Tradeskill" and linen.subtype == "Cloth" and linen.stack == 200 and linen.price == 13
+  and linen.class == 7 and linen.subclass == 5 and linen.equip == nil)
+check("items: an equip slot is kept", SpanreedDB.items[2580].equip == "INVTYPE_CHEST" and SpanreedDB.items[2580].minLevel == 7)
+local silk = SpanreedDB.items[4306]
+local requestedSilk = 0
+for _, id in ipairs(itemRequests) do if id == 4306 then requestedSilk = requestedSilk + 1 end end
+check("items: an uncached item keeps the slot's name and is requested once", silk and not silk.full and silk.name == "Silk Cloth"
+  and silk.quality == 1 and requestedSilk == 1)
+cachedItems[4306] = { "Silk Cloth", "link", 1, 25, 0, "Tradeskill", "Cloth", 200, "", 132905, 38, 7, 5, 0 }
+fire(f, "GET_ITEM_INFO_RECEIVED", 9999, true) -- an item another addon asked for
+fire(f, "GET_ITEM_INFO_RECEIVED", 4306, true)
+check("items: the details arrive once the game loads the item", SpanreedDB.items[4306].full and SpanreedDB.items[4306].price == 38
+  and SpanreedDB.items[9999] == nil)
+fire(f, "BANKFRAME_OPENED")
+check("bank: character tabs counted while open", inv.bank and inv.bank.items[2770] == 20 and inv.bank.items[2589] == 20)
+check("bank: the warband bank is the account's, noting who saw it", SpanreedDB.warband and SpanreedDB.warband.items[2592] == 10
+  and SpanreedDB.warband.by == "Veriwind-Horizon" and inv.bank.items[2592] == nil)
+fire(f, "BANKFRAME_CLOSED")
+containers[6][1] = nil
+containers[1][2] = nil
+fire(f, "BAG_UPDATE_DELAYED")
+check("bank: a closed bank keeps its last snapshot", inv.bank.items[2770] == 20)
+check("bags: a later scan replaces the bag snapshot", inv.bags.items[4306] == nil and inv.bags.items[2589] == 20)
+bankTypesViewable[2] = nil
+fire(f, "BANKFRAME_OPENED")
+check("bank: an emptied tab is seen again, and an unviewable warband bank keeps its snapshot",
+  inv.bank.items[2770] == nil and SpanreedDB.warband.items[2592] == 10)
+fire(f, "BANKFRAME_CLOSED")
 
 -- World catalog: a vendor, a trainer, a kill, the same corpse skinned, and units that must stay out.
 local wolf = "Creature-0-4372-0-11-299-00004A1B2C"

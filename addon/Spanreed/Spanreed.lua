@@ -569,6 +569,127 @@ local function recordLoot(isFromItem)
   end
 end
 
+-- Inventory: what each character carries, for the client's item database (SpanreedDB.inventory[character]).
+-- Each place is a snapshot { t = time, items = { [itemID] = count } } that the next scan replaces. Bags and
+-- equipped items can be read at any time. WoW Forever's bank is the mainline tabbed bank: its character tabs
+-- and the account-wide warband bank (SpanreedDB.warband) can only be read while the bank is open.
+-- SpanreedDB.items keeps each item's details from C_Item.GetItemInfo, loading uncached items on request.
+local BAGS = { -1, 0, 1, 2, 3, 4, 5 } -- keyring, backpack, four bags, reagent bag; absent ones have 0 slots
+local bankOpen
+local itemRequests = {}
+
+local function noteItem(id, slot)
+  if not db or type(id) ~= "number" then return end
+  db.items = db.items or {}
+  local known = db.items[id]
+  if known and known.full then return end
+  local getInfo = api("C_Item.GetItemInfo")
+  local name, quality, level, minLevel, kind, subKind, stack, equip, icon, price, classId, subclassId, bind
+  if getInfo then
+    local _
+    name, _, quality, level, minLevel, kind, subKind, stack, equip, icon, price, classId, subclassId, bind = getInfo(id)
+  end
+  name = plain(name)
+  if type(name) ~= "string" or name == "" then
+    -- Not in the game's item cache yet: keep what the bag slot showed and ask the game to load the rest.
+    if not known and slot then
+      db.items[id] = { name = plain(slot.itemName), quality = plain(slot.quality), icon = plain(slot.iconFileID), t = time() }
+    end
+    local request = api("C_Item.RequestLoadItemDataByID")
+    if request and not itemRequests[id] then
+      itemRequests[id] = true
+      request(id)
+    end
+    return
+  end
+  equip = plain(equip)
+  db.items[id] = {
+    name = name, quality = plain(quality), level = plain(level), minLevel = plain(minLevel), type = plain(kind),
+    subtype = plain(subKind), stack = plain(stack), equip = equip ~= "" and equip or nil, icon = plain(icon),
+    price = plain(price), class = plain(classId), subclass = plain(subclassId), bind = plain(bind),
+    full = true, t = time(),
+  }
+end
+
+local function addCount(counts, id, count)
+  if type(id) ~= "number" then return end
+  counts[id] = (counts[id] or 0) + (type(count) == "number" and count > 0 and count or 1)
+end
+
+local function containerCounts(bags)
+  local counts = {}
+  local numSlots, slotInfo = api("C_Container.GetContainerNumSlots"), api("C_Container.GetContainerItemInfo")
+  if not numSlots or not slotInfo then return counts end
+  for _, bag in ipairs(bags) do
+    for slot = 1, plain(numSlots(bag)) or 0 do
+      local info = slotInfo(bag, slot)
+      if type(info) == "table" then
+        local id = plain(info.itemID)
+        addCount(counts, id, plain(info.stackCount))
+        noteItem(id, info)
+      end
+    end
+  end
+  return counts
+end
+
+-- Worn gear, plus the bags themselves in their bag slots.
+local function equippedCounts()
+  local counts = {}
+  local itemId = api("GetInventoryItemID")
+  if not itemId then return counts end
+  for slot = _G.INVSLOT_FIRST_EQUIPPED or 1, _G.INVSLOT_LAST_EQUIPPED or 19 do
+    local id = plain(itemId("player", slot))
+    addCount(counts, id, 1)
+    noteItem(id)
+  end
+  local bagSlot = api("C_Container.ContainerIDToInventoryID")
+  if bagSlot then
+    for bag = 1, 5 do
+      local ok, slot = pcall(bagSlot, bag)
+      local id = ok and slot and plain(itemId("player", slot))
+      addCount(counts, id, 1)
+      noteItem(id)
+    end
+  end
+  return counts
+end
+
+local function holdings()
+  db.inventory = db.inventory or {}
+  local mine = db.inventory[me] or {}
+  db.inventory[me] = mine
+  return mine
+end
+
+local function scanBags()
+  if not db or not me then return end
+  local mine = holdings()
+  mine.bags = { t = time(), items = containerCounts(BAGS) }
+  mine.equipped = { t = time(), items = equippedCounts() }
+end
+
+local function bankTabs(bankType)
+  local canView, tabs = api("C_Bank.CanViewBank"), api("C_Bank.FetchPurchasedBankTabData")
+  if bankType == nil or not canView or not tabs or not canView(bankType) then return nil end
+  local ids = {}
+  for _, tab in ipairs(tabs(bankType) or {}) do
+    local id = plain(tab.ID)
+    if type(id) == "number" then ids[#ids + 1] = id end
+  end
+  return ids
+end
+
+local function scanBank()
+  if not db or not me or not bankOpen then return end
+  local types = _G.Enum and Enum.BankType
+  if not types then return end
+  local character = bankTabs(types.Character)
+  if character then holdings().bank = { t = time(), items = containerCounts(character) } end
+  local warband = bankTabs(types.Account)
+  if warband then db.warband = { t = time(), by = me, items = containerCounts(warband) } end
+end
+
 local frame = CreateFrame("Frame")
 local handlers = {}
 
@@ -625,6 +746,7 @@ function handlers.PLAYER_LOGIN()
   db.reloading = nil
   if not reloaded then pushLogin() end
   if db.probed ~= probeKey() then probe() end
+  scanBags()
 end
 
 function handlers.PLAYER_ENTERING_WORLD(isInitialLogin)
@@ -639,6 +761,7 @@ function handlers.PLAYER_LEAVING_WORLD()
 end
 
 function handlers.PLAYER_LOGOUT()
+  scanBags()
   if pendingReload then
     push("reload", { sync = pendingReload.sync, money = GetMoney(), zone = zoneName() })
     db.reloading = true
@@ -682,6 +805,7 @@ function handlers.CHAT_MSG_LOOT(text, playerName)
   local name = text:match("|h%[(.-)%]|h")
   local count = tonumber(text:match("x(%d+)%.?$")) or 1
   push("loot", { item = tonumber(itemId), name = name, count = count })
+  noteItem(tonumber(itemId))
 end
 
 function handlers.PLAYER_TARGET_CHANGED()
@@ -700,7 +824,23 @@ function handlers.TRAINER_SERVICE_INFO_NAME_UPDATE() snapshotTrainer(currentTrai
 function handlers.TRAINER_CLOSED() currentTrainer = nil end
 function handlers.GOSSIP_SHOW() noteNpc("npc", "gossip", true) end
 function handlers.TAXIMAP_OPENED() noteNpc("npc", "flight", true) end
-function handlers.BANKFRAME_OPENED() noteNpc("npc", "banker", true) end
+function handlers.BANKFRAME_OPENED()
+  noteNpc("npc", "banker", true)
+  bankOpen = true
+  scanBank()
+end
+function handlers.BANKFRAME_CLOSED() bankOpen = nil end
+function handlers.PLAYERBANKSLOTS_CHANGED() scanBank() end
+function handlers.BAG_UPDATE_DELAYED()
+  scanBags()
+  scanBank() -- bank tabs are bags too; this only reads them while the bank is open
+end
+function handlers.PLAYER_EQUIPMENT_CHANGED() scanBags() end
+function handlers.GET_ITEM_INFO_RECEIVED(itemId, success)
+  if not itemRequests[itemId] then return end
+  itemRequests[itemId] = nil
+  if success then noteItem(itemId) end
+end
 function handlers.AUCTION_HOUSE_SHOW() noteNpc("npc", "auctioneer", true) end
 function handlers.LOOT_OPENED(_, isFromItem) recordLoot(isFromItem) end
 function handlers.LOOT_SLOT_CLEARED(slot) gatheredSlot(slot) end
