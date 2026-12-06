@@ -9,8 +9,9 @@ must state what was actually verified.
 
 ### Added
 
-- The feed shows a `/spanreed sync` as "Synced" and any other UI reload as "Reloaded the UI", with the zone
-  and gold, instead of "Logged out" and "Logged in". Reloads recorded by earlier addons still show as both.
+- The feed shows `/spanreed sync` as "Synced" and reloads from `/reload`, the Settings panel, or
+  `C_UI.Reload()` as "Reloaded the UI", with the zone and gold. Reloads recorded by earlier addons
+  still appear as a logout and login.
 
 ## [0.2.1] - 2026-12-05
 

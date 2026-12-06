@@ -10,9 +10,9 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ### Changed
 
-- A UI reload is recorded as one `reload` event instead of a logout followed by a login. `/spanreed sync`
-  marks it with `sync = true`; `/reload`, or any other call to `ReloadUI`, records it without the mark. A
-  real logout is still a `logout`, and a fresh login is always recorded.
+- `/spanreed sync` records one `reload` event with `sync = true`. `/reload`, direct calls to
+  `C_UI.Reload()`, and reloads from the Settings panel record a plain `reload`. If the game rejects a sync
+  and play continues, the next reload or logout keeps its own event. A fresh login is always recorded.
 
 ## [0.2.1] - 2026-12-05
 
