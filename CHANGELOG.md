@@ -26,15 +26,15 @@ must state what was actually verified.
   against a deliberately broken version of the code it tests.
 - Regression tests cover retrying an item save before acknowledging loot, replaying interleaved journal
   entries, dating items consumed before logout, and retiring ambiguous holdings from the preview.
-- The Windows UI test in `tests/app/Test-ItemSearch.ps1` checks that a search with `items.json` locked
-  shows a notice and keeps the app running, immediate Enter and Down after a search, a new vendor appearing
-  in the open details, and an unchanged inventory showing its newer scan time.
+- The Windows UI test in `tests/app/Test-ItemSearch.ps1` checks that search stays open when the database
+  is locked and that Retry recovers the same query after a blocked journal replay. It also covers keyboard
+  navigation, live vendor and scan-time updates, and a 1,000-item result count at minimum window width.
 - Rare and epic item names use the game's hues, lightened to at least 4.5:1 contrast on the card and on a
   selected row.
 - Checked on screen on Windows with a demo game folder and two saves of demo data: the item list and
   search, ID and no-match searches, the held-only filter, the details with history and sources after a live
   save, an item without details, quality colors, keyboard focus from the search box, and the minimum
-  window size. At the minimum size the list shows about two and a half rows and the details scroll.
+  window size, including scrolling the details.
 
 ## [0.2.4] - 2026-12-06
 

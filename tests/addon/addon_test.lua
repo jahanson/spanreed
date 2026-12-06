@@ -645,6 +645,8 @@ do
     guidLoot ~= beforeSurname and guidLoot.c == "Veriwind" and guidLoot.item == 2589 and guidLoot.count == 2)
   fire(f, "CHAT_MSG_LOOT", loot, "Veriwind")
   check("loot: a given name alone records nothing before the surname is known", lastEvent("loot") == guidLoot)
+  fire(f, "CHAT_MSG_LOOT", loot, "Veriwind", "", "", "", "", 0, 0, "", 0, 14, "Player-other")
+  check("loot: another sender's GUID records nothing before the surname is known", lastEvent("loot") == guidLoot)
   GetUnitName = function() return "Veriwind Sunwind" end
   fire(f, "BAG_UPDATE_DELAYED")
   local sun = SpanreedDB.inventory["Veriwind Sunwind"]
@@ -653,6 +655,7 @@ do
   fire(f, "CHAT_MSG_LOOT", loot, "Veriwind", "", "", "", "", 0, 0, "", 0, 12, UnitGUID("player"))
   local myLoot = lastEvent("loot")
   check("loot: a matching sender GUID credits an abbreviated sender", myLoot.c == "Veriwind Sunwind")
+  check("loot: resolving the surname preserves the original event label", guidLoot.c == "Veriwind")
   fire(f, "CHAT_MSG_LOOT", loot, "Veriwind Sunwind", "", "", "", "", 0, 0, "", 0, 13, "Player-other")
   check("loot: a different sender GUID takes precedence over the displayed name", lastEvent("loot") == myLoot)
   GetNormalizedRealmName = function() return "" end

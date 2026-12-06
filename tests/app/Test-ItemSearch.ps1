@@ -13,6 +13,7 @@ function Wait-ForValue {
     param([string] $Description, [scriptblock] $Read)
     $limit = [DateTime]::UtcNow.AddSeconds(20)
     do {
+        if ($process -and $process.HasExited) { throw "Spanreed exited with code $($process.ExitCode) while waiting for $Description." }
         try {
             $value = & $Read
             if ($value) { return $value }
@@ -32,11 +33,14 @@ function Find-Element {
 }
 
 function Write-DemoSave {
-    param([long] $BagTime, [string] $Catalog)
+    param([long] $BagTime, [string] $Catalog, [int] $ExtraItemCount = 0)
+    $extraItems = for ($i = 0; $i -lt $ExtraItemCount; $i++) {
+        '[{0}] = {{ name = "Demo item {0}", full = true }},' -f (10000 + $i)
+    }
     $data = @"
 SpanreedDB = {
     ["id"] = "search-ui",
-    ["items"] = { [40] = { ["name"] = "Amber", ["full"] = true }, [42] = { ["name"] = "Jade", ["full"] = true } },
+    ["items"] = { [40] = { ["name"] = "Amber", ["full"] = true }, [42] = { ["name"] = "Jade", ["full"] = true }, $($extraItems -join ' ') },
     ["inventory"] = { ["Rin"] = { ["bags"] = { ["t"] = $BagTime, ["items"] = { [40] = 1, [42] = 2 } } } },
     ["catalog"] = { ["v"] = 1, ["gens"] = { $Catalog } },
 }
@@ -68,20 +72,30 @@ $demoHome = Join-Path $fixture 'state'
 $null = New-Item -ItemType Directory -Path $savedDirectory, $demoHome
 $previousDataRoot = $env:SPANREED_HOME
 $process = $null
+$itemsLock = $null
+$storageLock = $null
 try {
     $env:SPANREED_HOME = $demoHome
     $settings = @{ ExtraRoots = @($demoGame); AutoUpdate = $false } | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $demoHome 'settings.json'), $settings)
     [DateTimeOffset] $firstScan = [DateTime]::Today.AddHours(12)
     Write-DemoSave $firstScan.ToUnixTimeSeconds() ''
-    # Hold items.json open with no sharing, so loading the item database fails until it is released.
+    # An unavailable database must leave the app usable. Once removed, rebuilding from the journal
+    # must also be retryable if the temporary file cannot be written.
     $itemsPath = Join-Path $demoHome 'items.json'
     [IO.File]::WriteAllText($itemsPath, '{}')
-    $itemsLock = [IO.File]::Open($itemsPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    $itemsLock = [IO.File]::Open($itemsPath, 'Open', 'Read', 'None')
+    $journal = New-Item -ItemType Directory -Path (Join-Path $demoHome 'journal')
+    $loot = @{
+        source = 'old-ui'
+        flavor = '_forever_'
+        event  = @{ seq = 1; t = $firstScan.ToUnixTimeSeconds(); k = 'loot'; c = 'Rin'; item = 42; name = 'Jade' }
+    } | ConvertTo-Json -Depth 3 -Compress
+    [IO.File]::WriteAllText((Join-Path $journal.FullName "events-$($firstScan.ToString('yyyy-MM-dd')).jsonl"), $loot)
+    $storageLock = [IO.File]::Open((Join-Path $demoHome 'items.json.tmp'), 'Create', 'ReadWrite', 'None')
     $process = Start-Process -FilePath $app.FullName -ArgumentList '--no-handoff' -PassThru
     $window = Wait-ForValue 'the app window' {
         $process.Refresh()
-        if ($process.HasExited) { throw "Spanreed exited with code $($process.ExitCode)" }
         if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
             [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
         }
@@ -90,22 +104,28 @@ try {
     $name = [Windows.Automation.AutomationElement]::NameProperty
     $shell = New-Object -ComObject WScript.Shell
     $tab = Wait-ForValue 'Items tab' { Find-Element $id 'ItemsTab' }
+    $null = Wait-ForValue 'the initial database load to fail' { Find-Element $name "Couldn't watch the game folder" }
     $tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     $null = $shell.AppActivate($process.Id)
     $search = Wait-ForValue 'Items search' { Find-Element $id 'ItemSearchBox' }
-
-    # A debounced search that can't load the item database reports it and keeps the app running.
-    $search.SetFocus()
-    $shell.SendKeys('Jade')
-    $null = Wait-ForValue 'the item database notice' { Find-Element $name "Couldn't open the item database" }
-    Start-Sleep -Milliseconds 500
-    $process.Refresh()
-    if ($process.HasExited) { throw "Spanreed exited with code $($process.ExitCode) after a failed item search" }
-    # Once the file is free, the next game save loads the database and the search runs again.
+    $inputValue = $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $inputValue.SetValue('Amber')
+    $null = Wait-ForValue 'the item storage warning' { Find-Element $name "Couldn't search items" }
+    (Find-Element $id 'CloseButton').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null = Wait-ForValue 'the warning to close' { -not (Find-Element $name "Couldn't search items") }
     $itemsLock.Dispose()
     $itemsLock = $null
-    $search.SetFocus()
-    $shell.SendKeys('{ESC}')
+    Remove-Item -LiteralPath $itemsPath
+    $inputValue.SetValue('Jade')
+    $null = Wait-ForValue 'the debounced search to report the storage failure' { Find-Element $name "Couldn't search items" }
+    $retry = Wait-ForValue 'the storage retry button' { Find-Element $name 'Retry' }
+    $storageLock.Dispose()
+    $retry.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null = Wait-ForValue 'the same search to recover Jade from the journal' {
+        ($inputValue.Current.Value -eq 'Jade') -and (Find-Element $name 'Jade, #42, 0 held')
+    }
+    Write-Output 'Passed locked database read, blocked journal replay, and search recovery with Retry.'
+    $inputValue.SetValue('')
     Write-DemoSave $firstScan.ToUnixTimeSeconds() ''
     $null = Wait-ForValue 'both demo items' { Find-Element $name '2 items, recent first' }
     Test-SearchNavigation 'Jade' 'ENTER'
@@ -121,10 +141,23 @@ try {
     Write-DemoSave $nextScan.ToUnixTimeSeconds() $catalog
     $scanLabel = "Bags $([char]0xB7) scanned " + $nextScan.ToString('HH:mm')
     $null = Wait-ForValue 'the newer bag scan time in the visible details' { Find-Element $name $scanLabel }
-    Write-Output 'Passed a locked item database, immediate Enter and Down, catalog-only refresh, and unchanged inventory refresh.'
+    # Check the full count and the filter at the minimum supported window size.
+    $window.GetCurrentPattern([Windows.Automation.TransformPattern]::Pattern).Resize(940, 600)
+    $search.SetFocus()
+    $shell.SendKeys('^a{BACKSPACE}')
+    Write-DemoSave $nextScan.ToUnixTimeSeconds() $catalog -ExtraItemCount 998
+    $count = Wait-ForValue 'the capped results count' { Find-Element $name '200 of 1,000, recent first' }
+    $filter = Find-Element $id 'HeldOnlyBox'
+    $countBounds = $count.Current.BoundingRectangle
+    $filterBounds = $filter.Current.BoundingRectangle
+    if ($countBounds.IsEmpty -or $filterBounds.IsEmpty -or $countBounds.IntersectsWith($filterBounds)) {
+        throw "Result count ($countBounds) and held-only filter ($filterBounds) must be visible and separate."
+    }
+    Write-Output 'Passed immediate Enter and Down, catalog-only refresh, unchanged inventory refresh, and minimum-width result count.'
 }
 finally {
     if ($itemsLock) { $itemsLock.Dispose() }
+    if ($storageLock) { $storageLock.Dispose() }
     if ($process -and -not $process.HasExited) {
         $null = $process.CloseMainWindow()
         if (-not $process.WaitForExit(5000)) {

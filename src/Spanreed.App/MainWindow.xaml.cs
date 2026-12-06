@@ -18,6 +18,8 @@ namespace Spanreed.App;
 public sealed partial class MainWindow : Window
 {
     private const int FeedLimit = 500;
+    private const string ItemSearchError = "Couldn't search items";
+    private const string ItemDetailError = "Couldn't load item details";
     private readonly SyncEngine _engine;
     private readonly DispatcherQueue _ui;
     private readonly DispatcherQueueTimer _clock;
@@ -305,12 +307,19 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // The first search can load items.json or replay the journal. The debounce timer awaits this
-            // method from an async void handler, so an escaping storage error would end the app.
-            if (version == _searchVersion) ShowItemsUnavailable(e);
+            if (version != _searchVersion) return;
+            _focusItemResult = false;
+            _selectedItemId = null;
+            ItemResults.Clear();
+            ShowItemDetail(null);
+            ItemsCount.Text = "";
+            ItemsEmpty.Text = "Search is unavailable.";
+            ItemsEmpty.Visibility = Visibility.Visible;
+            ShowItemStorageError(ItemSearchError, e);
             return;
         }
         if (version != _searchVersion) return;
+        if (Notice.Title == ItemSearchError) Notice.IsOpen = false;
 
         _refreshingItems = true;
         try
@@ -368,16 +377,29 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            if (version == _detailVersion) ShowItemsUnavailable(e);
+            if (version != _detailVersion || !_showingItems) return;
+            if (ItemDetailHost.Content is not ItemDetailModel shown || shown.Id != id) ShowItemDetail(null);
+            ShowItemStorageError(ItemDetailError, e);
             return;
         }
         if (version != _detailVersion) return;
+        if (Notice.Title == ItemDetailError) Notice.IsOpen = false;
         ShowItemDetail(view);
         if (scrollToTop) ItemDetailScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
 
-    private void ShowItemsUnavailable(Exception e) => ShowNotice(InfoBarSeverity.Error, "Couldn't open the item database",
-        $"{e.Message} Spanreed tries again at the next search or game save.");
+    private void ShowItemStorageError(string title, Exception error)
+    {
+        ShowNotice(InfoBarSeverity.Warning, title, $"Check read and write access to the Spanreed data folder, then retry. {error.Message}");
+        var retry = new Button { Content = "Retry" };
+        retry.Click += (_, _) =>
+        {
+            Notice.IsOpen = false;
+            if (_showingItems) RefreshItemsAndDetail();
+            else ViewSelector.SelectedItem = ItemsTab;
+        };
+        Notice.ActionButton = retry;
+    }
 
     // The template draws its empty scaffolding even without content, so the host collapses instead.
     private void ShowItemDetail(ItemView? view)
