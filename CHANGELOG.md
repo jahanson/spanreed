@@ -7,6 +7,12 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+### Fixed
+
+- The feed and the character count showed "Name-" for WoW Forever characters, because addon 0.2.0 and
+  earlier added a hyphen for a realm that Forever doesn't have. A trailing hyphen is now dropped when
+  events are read; the journal keeps what the addon wrote.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
