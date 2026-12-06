@@ -7,6 +7,8 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
 ### Added
 
 - Catalog sync. Each session writes its own catalog generation. The desktop client merges every saved
@@ -24,6 +26,25 @@ must state what was actually verified.
 
 - `Version.props` is now the app's version only. The addon's version is its TOC's `## Version:`, with its
   own changelog in `addon/CHANGELOG.md`.
+- The installer reads its `app-v` release over plain HTTPS and no longer needs GitHub CLI or a sign-in.
+- The app zip no longer bundles the addon. **Install addon** downloads and verifies the newest addon release.
+
+### Verification
+
+- CI passed on Ubuntu (Lua addon test, installer lint, version check) and Windows (locked restore, format
+  check, C# tests, self-contained publish, Windows PowerShell 5.1 hand-off). The C# tests cover the updater:
+  release listing and prerelease handling, checksums and the signed-installer hash, Authenticode checks on
+  Windows, side-by-side installs and hand-off, package receipts, bounded archive extraction, path safety,
+  and mixed outcomes where an addon failure leaves a valid app update installable.
+- CodeQL (actions and C#) found no new alerts in the update changes.
+- In Windows Sandbox, with a loopback fixture serving the signed v0.1.2 release to a build of this code
+  labeled 0.1.1, two addon failures (a bad checksum and an unwritable AddOns folder) were each named in the
+  warning while the desktop update still installed. **Restart now** handed off to v0.1.2, whose executable
+  and DLL hashes matched the published zip. Later commits added install-lock rechecks, extraction limits
+  and manifest size limits, which CI covers.
+- This is the first `app-v` and `addon-v` release, so the updater has not yet run against real split
+  releases. 0.1.x clients have no updater: install this version once with the installer. The catalog and
+  its sync have not run in the real game.
 
 ## [0.1.2] - 2026-12-05
 

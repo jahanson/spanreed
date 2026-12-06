@@ -8,6 +8,8 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
 ### Added
 
 - API probe. The addon records which of 57 game APIs the client has, once per game build and on
@@ -26,3 +28,13 @@ Until 0.1.2 the addon shipped inside each app release; those versions are in the
   Players and player-controlled units are never recorded, and neither are the secret values the game
   returns when unit identity is restricted. Vendor rows come from `C_MerchantFrame.GetItemInfo`, as in
   Forever's UI.
+
+### Verification
+
+- The Lua 5.1 addon test passed in CI, against a stubbed game API, for the probe, the catalog and the
+  catalog acknowledgments from `Spanreed_Link`.
+- Trainer and merchant reads were checked against Forever's own UI code (the `forever` branch of
+  Gethe/wow-ui-source, 1.60.1.71309): trainer rows use the mainline shape, and vendor rows come from
+  `C_MerchantFrame.GetItemInfo`.
+- The addon has not run in the real game. This is its first release on its own (`addon-v0.2.0`); the app's
+  updater installs it into game folders that already have the addon.

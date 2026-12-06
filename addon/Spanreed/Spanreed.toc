@@ -2,7 +2,7 @@
 ## Title: Spanreed
 ## Notes: Records your WoW Forever play sessions for the Spanreed desktop client. Type /spanreed for commands.
 ## Author: Joseph Hanson
-## Version: 0.1.2
+## Version: 0.2.0
 ## SavedVariables: SpanreedDB
 ## OptionalDeps: Spanreed_Link
 Spanreed.lua
