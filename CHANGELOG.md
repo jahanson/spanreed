@@ -7,10 +7,19 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-07
+
 ### Fixed
 
 - Retrying a failed world catalog save now writes the pending observations to disk. Syncing and
   reinstalling the addon acknowledge only catalog generations the desktop has successfully saved.
+
+### Verification
+
+- A C# regression test blocks the catalog write for a new generation, reinstalls the addon, retries the
+  unchanged game save and restarts the engine. It checks that the link acknowledges only saved generations,
+  and that the vendor row and loot counts survive pruning and the restart. The reinstall, retry and restart
+  checks failed on the code before the fix. Not yet run with the real game.
 
 ## [0.3.0] - 2026-12-06
 
