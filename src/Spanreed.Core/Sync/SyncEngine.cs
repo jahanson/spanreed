@@ -42,6 +42,8 @@ public sealed class SyncEngine : IDisposable
     private readonly List<FileSystemWatcher> _watchers = [];
     private SpanreedState _state;
     private readonly WorldCatalog _catalog;
+    private Dictionary<string, long> _savedCatalogGenerations;
+    private bool _catalogDirty;
     private ItemDatabase? _items;
     private bool _itemsDirty;
     private bool _itemViewChanged;
@@ -53,6 +55,7 @@ public sealed class SyncEngine : IDisposable
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         _state = paths.LoadState();
         _catalog = paths.LoadCatalog();
+        _savedCatalogGenerations = new(_catalog.Merged, StringComparer.Ordinal);
         Settings = paths.LoadSettings();
     }
 
@@ -204,11 +207,16 @@ public sealed class SyncEngine : IDisposable
                 _itemsDirty = false;
             }
 
-            // The catalog file holds its own watermark, so it is saved before the link tells the addon to
-            // drop what was merged.
             int catalogGenerations = _catalog.MergeFrom(file.Source, file.Catalog);
             _itemViewChanged |= catalogGenerations > 0;
-            if (catalogGenerations > 0) _paths.SaveCatalog(_catalog);
+            _catalogDirty |= catalogGenerations > 0;
+            if (_catalogDirty)
+            {
+                // A failed save leaves the merge in memory. Retry the write even if this file adds nothing.
+                _paths.SaveCatalog(_catalog);
+                _savedCatalogGenerations = new(_catalog.Merged, StringComparer.Ordinal);
+                _catalogDirty = false;
+            }
 
             _journal.Append(fresh);
             if (fresh.Count > 0) _state.Journaled[file.Source] = fresh[^1].Seq;
@@ -272,8 +280,7 @@ public sealed class SyncEngine : IDisposable
     }
 
     /// <summary>
-    /// The newest catalog generation merged per addon install id. The catalog stays on this machine, so
-    /// merging it is delivery, with or without an endpoint.
+    /// The newest catalog generation saved to disk per addon install id, with or without an endpoint.
     /// </summary>
     public IReadOnlyDictionary<string, long> CatalogAcksFor(WowInstall install)
     {
@@ -281,8 +288,8 @@ public sealed class SyncEngine : IDisposable
         foreach (var (source, flavorPath) in _state.SourceInstall)
         {
             if (string.Equals(flavorPath, install.FlavorPath, StringComparison.OrdinalIgnoreCase)
-                && _catalog.Merged.TryGetValue(source, out long merged))
-                acks[source] = merged;
+                && _savedCatalogGenerations.TryGetValue(source, out long saved))
+                acks[source] = saved;
         }
         return acks;
     }
