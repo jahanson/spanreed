@@ -7,6 +7,11 @@ must state what was actually verified.
 
 ## [Unreleased]
 
+### Fixed
+
+- Retrying a failed world catalog save now writes the pending observations to disk. Syncing and
+  reinstalling the addon acknowledge only catalog generations the desktop has successfully saved.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

@@ -326,6 +326,7 @@ await ItemTests.RunAsync(Check, Fixture("addon-output.lua"));
 
         var sourceAddon = Path.Combine(FindRepoRoot(), "addon", "Spanreed");
         AddonInstallTests.Run(temp.FullName, Check);
+        await CatalogRetryTests.RunAsync(temp.FullName, sourceAddon, Check);
         AddonFiles.Install(install, sourceAddon, new Dictionary<string, long>());
         var toc = File.ReadAllText(Path.Combine(install.AddOnsPath, "Spanreed", "Spanreed.toc"));
         Check("install: TOC stamped with the install's interface number", toc.Contains("## Interface: 16001", StringComparison.Ordinal));
